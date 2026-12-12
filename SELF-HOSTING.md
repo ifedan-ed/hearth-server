@@ -3,7 +3,8 @@
 This page gets one Hearth running on one Linux server with Docker
 Compose. The [administration guide](docs/manual/admin/index.md) has every
 detail; the [configuration reference](docs/manual/admin/configuration.md)
-has every setting.
+has every setting. Self-hosters: full documentation at
+https://docs.hearthsuite.cloud
 
 ## Requirements
 

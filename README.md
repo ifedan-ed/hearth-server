@@ -6,11 +6,9 @@ chat and calls, office documents, PDF tools, passwords, photos, team
 sites and an assistant, in one fast web app on your own server. It is
 written in Go, with a TypeScript web app and Rust engines.
 
-![The mail screen](docs/manual/images/mail-inbox.png)
+Self-hosters: full documentation at https://docs.hearthsuite.cloud
 
-| Home | Files | Calendar | Notes |
-| --- | --- | --- | --- |
-| ![Home](docs/manual/images/home-files-first.png) | ![Files](docs/manual/images/files-folder.png) | ![Calendar](docs/manual/images/calendar-week.png) | ![Notes](docs/manual/images/notes.png) |
+![The mail screen](docs/manual/images/mail-inbox.png)
 
 ## Features
 
@@ -53,13 +51,27 @@ written in Go, with a TypeScript web app and Rust engines.
 
 ## Running it
 
-[SELF-HOSTING.md](SELF-HOSTING.md) gets one server running with Docker
-Compose. The manual covers the rest:
+Hearth runs on one Linux server with Docker Compose (2 cores, 6 GB of
+memory, a domain name). [SELF-HOSTING.md](SELF-HOSTING.md) has the
+steps; in short:
+
+```sh
+mkdir -p /srv/hearth && cd /srv/hearth
+# deploy/compose: docker-compose.yml and .env.example; set the passwords
+docker compose up -d
+docker compose exec -T hearth /hearth user create --username admin --admin < admin-password.txt
+```
+
+The documentation, at https://docs.hearthsuite.cloud and in Hearth under
+Help:
 
 - [User guide](docs/manual/user/index.md)
-- [Administration guide](docs/manual/admin/index.md), with
+- [Administration guide](docs/manual/admin/index.md), with the
+  [quick start](docs/manual/admin/quick-start.md),
   [installing and updating](docs/manual/admin/install.md) and the
   [configuration reference](docs/manual/admin/configuration.md)
+- The technical reference (the sync API, Talk's formats, sign-up hooks)
+  on the documentation site
 - A Helm chart for Kubernetes in `deploy/kubernetes/hearth`
 
 ## Building and testing
