@@ -1,0 +1,293 @@
+/**
+ * Which compose window is open. Kept outside the Composer component so the
+ * component's code can load lazily on first use.
+ */
+import { observable, raw } from './reactive'
+import type { Email } from './types'
+import { dismiss, showAction, showError, showSuccess } from './toast'
+import { emptyDraft, newMessageHtml, pickIdentity, replyDraft, textToParagraphs, type ComposeAttachment, type Draft, type ReplyKind } from './compose'
+import { account, client, emails, errorText, ownAccounts, refOf } from './state'
+import { signatureFor } from './signatures'
+import { loadBodies } from './store'
+import { viewAccount } from './store'
+import * as nc from './api'
+import { cancelScheduled, identityFor, ownAddresses, send, sendLater as scheduleSend, type Answering } from './outgoing'
+import { whenText } from './when'
+import { escapeHtml, htmlText, looksLikeHtml, prepareText, quoteHtml, toFragment } from './html'
+import { parseMailto } from './mailto'
+import { holdPage } from '../../../lib/stale'
+
+export const composer = observable({
+  open: false,
+  draft: emptyDraft('', null) as Draft,
+  /** The email being answered or forwarded, to flag it after sending. */
+  answering: null as Answering | null,
+  /** Bumped on every open so the editor remounts with the new content. */
+  generation: 0,
+  /** Messages in their Undo pause or on their way: a window of its own waits for them before it closes. */
+  pending: 0,
+})
+
+function open(draft: Draft, answering: Answering | null) {
+  composer.draft = draft
+  composer.answering = answering
+  composer.open = true
+  composer.generation++
+}
+
+/**
+ * The mailbox a new message comes from: the one selected in the sidebar;
+ * with All mailboxes, the person's own Hearth Mail address (native), else
+ * the first in their list. A reply does not come here: it answers from
+ * the address the message was sent to (replyDraft, pickIdentity).
+ */
+export function defaultAccount(): string {
+  const inView = viewAccount()
+  if (inView && account(inView)?.connected) return inView
+  return defaultMailbox()
+}
+
+/** The default sender when no one mailbox is selected: one of the person's own. */
+export function defaultMailbox(): string {
+  const live = ownAccounts()
+  return (live.find((a) => a.native) ?? live[0])?.id ?? ''
+}
+
+export function compose(to: { name: string | null, email: string }[] = [], acct = defaultAccount()) {
+  const a = account(acct)
+  const identity = pickIdentity(a?.identities ?? [], null, a?.username ?? '')
+  const draft = emptyDraft(acct, identity)
+  draft.to = to
+  draft.html = newMessageHtml(signatureFor(acct, identity?.email, 'new'))
+  open(draft, null)
+}
+
+/**
+ * Open the composer from a mailto: link (core/mailto.ts): recipients,
+ * subject, the message it answers and the body as the link gives them,
+ * the body's lines above the signature. It comes from the person's
+ * default mailbox, whichever one is in view: a link is clicked anywhere
+ * in Hearth, or in another program.
+ */
+export function composeFromMailto(link: string): boolean {
+  const fields = parseMailto(link)
+  if (!fields) return false
+  compose(fields.to, defaultMailbox())
+  const d = composer.draft
+  d.cc = fields.cc
+  d.bcc = fields.bcc
+  d.subject = fields.subject
+  if (fields.inReplyTo.length) {
+    d.inReplyTo = fields.inReplyTo
+    d.references = fields.inReplyTo
+  }
+  if (fields.body) {
+    // A blank line parts paragraphs; a single line break stays one.
+    const body = fields.body.split('\n\n').map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
+    d.html = body + d.html.replace(/^<p><\/p>/, '')
+  }
+  composer.generation++
+  return true
+}
+
+/**
+ * The text of a message's first body part of a type. JMAP lists the
+ * plain part under htmlBody when there is no HTML one (and the other way
+ * round), so the type is checked, as the reader does (Frame.tsx).
+ */
+function partValue(email: Email, parts: Email['textBody'], type: string): string {
+  const id = parts?.find((p) => p.type === type)?.partId
+  return (id ? email.bodyValues?.[id]?.value : undefined) ?? ''
+}
+
+/** The text of a message: its plain part (unless that is really HTML), or the HTML as text. */
+export function bodyTextOf(email: Email): string {
+  const text = partValue(email, email.textBody, 'text/plain')
+  if (text && !looksLikeHtml(text)) return text
+  const html = partValue(email, email.htmlBody, 'text/html') || text
+  return htmlText(html) || email.preview
+}
+
+/**
+ * The message being answered or forwarded, as the quote's HTML: its HTML
+ * part sanitised for the composer (quoteHtml), else a plain part that is
+ * really HTML, read the same way, else its text, escaped, line breaks kept.
+ */
+export function quoteBodyOf(email: Email, cids: Record<string, string> = {}): string {
+  const html = partValue(email, email.htmlBody, 'text/html')
+  if (html) return quoteHtml(html, cids)
+  const text = partValue(email, email.textBody, 'text/plain')
+  if (looksLikeHtml(text)) return quoteHtml(text, cids)
+  return textToParagraphs(text || email.preview)
+}
+
+/**
+ * The inline (cid:) pictures the message's body shows, as the quote
+ * carries them: each part as a blob: address for the editor and as an
+ * inline part of the answer, from the blob already on the account (as
+ * Gmail does). A picture that cannot be fetched is left out.
+ */
+async function quotedPictures(email: Email): Promise<ComposeAttachment[]> {
+  const body = `${partValue(email, email.htmlBody, 'text/html')}${partValue(email, email.textBody, 'text/plain')}`
+  const parts = (email.attachments ?? []).filter((p) => p.cid && p.blobId && body.includes(`cid:${p.cid.replace(/^<|>$/g, '')}`))
+  const pictures = await Promise.all(parts.map(async (p, i): Promise<ComposeAttachment | null> => {
+    try {
+      const src = await client(email.acct).blobObjectUrl(p.blobId!, p.name ?? 'picture', p.type)
+      return { key: `q-${i}`, name: p.name ?? 'picture', type: p.type, size: p.size, blobId: p.blobId!, acct: email.acct, mode: 'attach', state: 'ready', cid: p.cid!.replace(/^<|>$/g, ''), src }
+    } catch {
+      return null
+    }
+  }))
+  return pictures.filter((p): p is ComposeAttachment => !!p)
+}
+
+export async function replyTo(kind: ReplyKind, email: Email) {
+  const a = account(email.acct)
+  const identity = pickIdentity(a?.identities ?? [], email, a?.username ?? '')
+  const pictures = await quotedPictures(email)
+  const cids = Object.fromEntries(pictures.map((p) => [p.cid!, p.src!]))
+  const draft = replyDraft(kind, email, quoteBodyOf(email, cids), identity, ownAddresses(email.acct), signatureFor(email.acct, identity?.email, 'reply'))
+  // Pictures sent back inline, not as files: the forward's own list
+  // leaves inline parts out, so none is there twice.
+  draft.attachments.push(...pictures)
+  open(draft, { ref: refOf(email), kind: kind === 'forward' ? 'forward' : 'reply' })
+}
+
+/**
+ * Re-open a saved draft from a Drafts folder. Its pictures (inline parts)
+ * are shown by blob: addresses in the editor and stay inline parts of
+ * the message, with the Content-IDs they had.
+ */
+export async function editDraft(email: Email) {
+  const draft = emptyDraft(email.acct, identityFor(email.acct, null))
+  const fromAddress = email.from?.[0]?.email.toLowerCase()
+  draft.identityId = account(email.acct)?.identities.find((i) => i.email.toLowerCase() === fromAddress)?.id ?? draft.identityId
+  draft.kind = email.inReplyTo?.length ? 'reply' : 'new'
+  draft.to = email.to ?? []
+  draft.cc = email.cc ?? []
+  draft.bcc = email.bcc ?? []
+  draft.subject = email.subject ?? ''
+  const parts = (email.attachments ?? []).filter((p) => p.blobId)
+  const pictures = parts.filter((p) => p.cid && p.disposition === 'inline')
+  const urls = await Promise.all(pictures.map((p) => client(email.acct).blobObjectUrl(p.blobId!, p.name ?? 'picture', p.type).catch(() => '')))
+  const htmlPart = email.htmlBody?.[0]?.partId
+  let html = htmlPart ? email.bodyValues?.[htmlPart]?.value : undefined
+  pictures.forEach((p, i) => {
+    if (html && urls[i]) html = html.split(`cid:${p.cid!.replace(/^<|>$/g, '')}`).join(urls[i])
+  })
+  draft.html = html ? bodyHtml(html) : prepareText(bodyTextOf(email)).html
+  draft.attachments = parts.map((p, i) => {
+    const at = pictures.indexOf(p)
+    const picture = at !== -1 && urls[at] ? { cid: p.cid!.replace(/^<|>$/g, ''), src: urls[at] } : {}
+    return { key: `d-${i}`, name: p.name ?? 'attachment', type: p.type, size: p.size, blobId: p.blobId!, acct: email.acct, mode: 'attach' as const, state: 'ready' as const, ...picture }
+  })
+  draft.inReplyTo = email.inReplyTo ?? null
+  draft.references = email.references ?? null
+  draft.savedId = email.id
+  draft.savedAccount = email.acct
+  open(draft, null)
+}
+
+/** Open a saved draft by its reference (a composer in a window of its own). */
+export async function editDraftByRef(ref: string) {
+  await loadBodies([ref])
+  const e = emails.get(ref)
+  if (!e) throw new Error('The draft is no longer there.')
+  await editDraft(e)
+}
+
+/** A saved draft's HTML body, sanitised, for the editor. */
+function bodyHtml(html: string): string {
+  // An inert document: its pictures are never fetched (editor/picture.ts draws them).
+  const div = document.implementation.createHTMLDocument('').createElement('div')
+  div.append(toFragment(html))
+  return div.innerHTML
+}
+
+/** How long "Undo" is offered after Send. */
+export const UNDO_MS = 5000
+
+/**
+ * Send after a short pause in which the user can still take it back, as
+ * mature mail apps do. The composer closes at once; Undo reopens it as it
+ * was. The draft is already saved on the server, so closing the tab during
+ * the pause leaves it in Drafts rather than losing it.
+ */
+export function sendWithUndo(draft: Draft, answering: Answering | null) {
+  const copy = detach(draft)
+  composer.open = false
+  composer.pending++
+  let toastId = 0
+  const timer = setTimeout(async () => {
+    dismiss(toastId)
+    try {
+      const info = await send(copy, answering)
+      showSuccess('Sent')
+      await setReminder(copy, info.emailId)
+    } catch (e) {
+      showError(errorText(e))
+      open(copy, answering)
+    } finally {
+      composer.pending--
+    }
+  }, UNDO_MS)
+  toastId = showAction('Sending', 'Undo', () => {
+    clearTimeout(timer)
+    composer.pending--
+    open(copy, answering)
+  }, UNDO_MS)
+}
+
+/** A plain copy that later edits in a new compose window cannot touch. */
+function detach(draft: Draft): Draft {
+  return { ...raw(draft), to: [...raw(draft).to], cc: [...raw(draft).cc], bcc: [...raw(draft).bcc], attachments: raw(draft.attachments).map((a) => ({ ...raw(a) })) }
+}
+
+async function setReminder(draft: Draft, emailId: string) {
+  if (!draft.remindAt) return
+  try {
+    await nc.addReminder(draft.account, emailId, new Date(draft.remindAt), draft.subject)
+  } catch (e) {
+    showError(`The reminder was not set: ${errorText(e)}`)
+  }
+}
+
+/**
+ * Send later: the message waits in Scheduled until Hearth's scheduler
+ * sends it at its time, with the browser closed or not. Undo (or Cancel
+ * send in Scheduled) takes it back to the composer.
+ */
+export async function sendLater(draft: Draft, answering: Answering | null, at: Date) {
+  const copy = detach(draft)
+  composer.open = false
+  composer.pending++
+  let emailId: string
+  try {
+    const remindAt = copy.remindAt && copy.remindAt > at.getTime() ? new Date(copy.remindAt) : null;
+    ({ emailId } = await scheduleSend(copy, answering, at, remindAt))
+  } catch (e) {
+    showError(errorText(e))
+    open(copy, answering)
+    return
+  } finally {
+    composer.pending--
+  }
+  showAction(`Scheduled for ${whenText(at)}`, 'Undo', async () => {
+    try {
+      await cancelScheduled(copy.account, emailId)
+      copy.savedId = emailId
+      copy.savedAccount = copy.account
+      open(copy, answering)
+    } catch (e) {
+      showError(errorText(e))
+    }
+  }, 8000)
+}
+
+// Leaving the page while a message waits for its Undo pause would drop it
+// back to Drafts; ask first.
+holdPage(() => composer.pending > 0, true)
+// A message being written stays on the page it is written on: the app's
+// own load for a newer build waits until the composer is closed (the
+// draft is in Drafts either way, but its window would be gone).
+holdPage(() => composer.open)

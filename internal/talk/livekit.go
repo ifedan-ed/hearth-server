@@ -1,0 +1,280 @@
+package talk
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// LiveKit is Hearth's own LiveKit server, the media relay for Talk's calls
+// (docs/plans/talk.md, section 6): Hearth mints its room tokens itself (a
+// signed JWT, as LiveKit's own SDKs make them; no lk-jwt-service, which is
+// for Matrix), checks LiveKit's webhooks with the same key and asks its
+// API to take someone out of a call. No LiveKit SDK: the three shapes are
+// small and fixed, and the SDK would bring its protobufs and WebRTC stack
+// into the server for them.
+type LiveKit struct {
+	// URL is where browsers reach LiveKit (CALLS_LIVEKIT_URL, wss://...).
+	URL string
+	// APIURL is where Hearth reaches LiveKit's API (CALLS_LIVEKIT_API_URL).
+	APIURL string
+	// Key and Secret: the API key pair LiveKit is started with
+	// (CALLS_LIVEKIT_KEY, CALLS_LIVEKIT_SECRET).
+	Key    string
+	Secret string
+	// Client makes the API calls (nil: a 10 s client).
+	Client *http.Client
+}
+
+// tokenLife bounds a join token: it is used once, to connect (LiveKit
+// refreshes the connection's own token while the call lasts), so a token
+// copied out of a removed member's tab is useless soon after.
+const tokenLife = 5 * time.Minute
+
+// roomName is the LiveKit room of a call (its main room).
+func roomName(call int64) string { return breakoutRoom(call, 0) }
+
+// breakoutRoom is the LiveKit room of one of a call's rooms: n 0 is the
+// main room ("hearth-call-<id>"), n 1 and up its breakout rooms
+// ("hearth-call-<id>-r<n>", breakouts.go).
+func breakoutRoom(call int64, n int) string {
+	name := "hearth-call-" + strconv.FormatInt(call, 10)
+	if n > 0 {
+		name += "-r" + strconv.Itoa(n)
+	}
+	return name
+}
+
+// callOfRoom reads a call's id and which of its rooms back from a LiveKit
+// room's name (0: the main room); false for a room that is not one of
+// Hearth's calls.
+func callOfRoom(name string) (int64, int, bool) {
+	rest, ok := strings.CutPrefix(name, "hearth-call-")
+	if !ok {
+		return 0, 0, false
+	}
+	n := 0
+	if id, r, cut := strings.Cut(rest, "-r"); cut {
+		var err error
+		if n, err = strconv.Atoi(r); err != nil || n < 1 || strconv.Itoa(n) != r {
+			return 0, 0, false
+		}
+		rest = id
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	return id, n, err == nil && id > 0 && strconv.FormatInt(id, 10) == rest
+}
+
+// videoGrant is LiveKit's claim of what a token allows in a room.
+type videoGrant struct {
+	Room                 string `json:"room,omitempty"`
+	RoomJoin             bool   `json:"roomJoin,omitempty"`
+	RoomAdmin            bool   `json:"roomAdmin,omitempty"`
+	RoomCreate           bool   `json:"roomCreate,omitempty"`
+	CanPublish           *bool  `json:"canPublish,omitempty"`
+	CanSubscribe         *bool  `json:"canSubscribe,omitempty"`
+	CanPublishData       *bool  `json:"canPublishData,omitempty"`
+	CanUpdateOwnMetadata *bool  `json:"canUpdateOwnMetadata,omitempty"`
+	// Hidden: the others in the room do not see this participant (a
+	// host's broadcast relay, RelayToken).
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+type lkClaims struct {
+	jwt.RegisteredClaims
+	Name  string      `json:"name,omitempty"`
+	Video *videoGrant `json:"video,omitempty"`
+	// Sha256 is a webhook's: the base64 SHA-256 of its body.
+	Sha256 string `json:"sha256,omitempty"`
+}
+
+// sign makes a token with LiveKit's claims.
+func (l *LiveKit) sign(c lkClaims, life time.Duration) (string, error) {
+	now := time.Now()
+	c.Issuer = l.Key
+	c.NotBefore = jwt.NewNumericDate(now.Add(-10 * time.Second))
+	c.ExpiresAt = jwt.NewNumericDate(now.Add(life))
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(l.Secret))
+}
+
+// JoinToken lets one person into one call's LiveKit room: publish their
+// microphone, camera and screen, hear and see the others, and set their
+// own attributes (a raised hand). The identity is the user's id (a
+// meeting's guest's id negated), which is how webhooks name them back.
+func (l *LiveKit) JoinToken(call, user int64, name string) (string, error) {
+	return l.RoomToken(call, 0, user, name)
+}
+
+// RoomToken is JoinToken for one of the call's rooms (n 0: the main room;
+// a breakout room otherwise, breakouts.go).
+func (l *LiveKit) RoomToken(call int64, n int, user int64, name string) (string, error) {
+	yes := true
+	return l.sign(lkClaims{RegisteredClaims: jwt.RegisteredClaims{Subject: strconv.FormatInt(user, 10)}, Name: name,
+		Video: &videoGrant{Room: breakoutRoom(call, n), RoomJoin: true, CanPublish: &yes, CanSubscribe: &yes, CanPublishData: &yes, CanUpdateOwnMetadata: &yes}}, tokenLife)
+}
+
+// relayPrefix starts a broadcast relay's identity (RelayToken): never a
+// number, so the webhooks and the sweep (userOf) never count it as
+// someone in the call.
+const relayPrefix = "relay-"
+
+// RelayToken lets a host's device into one of the call's rooms to send a
+// broadcast there and leave (breakouts.go): hidden from the others, with
+// no sound, picture or subscription, only the data channel. Its identity
+// is the host's with relayPrefix, so it never takes the place of the
+// host's own connection in the room they are in; its name is theirs, said
+// with the broadcast.
+func (l *LiveKit) RelayToken(call int64, n int, user int64, name string) (string, error) {
+	no, yes := false, true
+	return l.sign(lkClaims{RegisteredClaims: jwt.RegisteredClaims{Subject: relayPrefix + strconv.FormatInt(user, 10)}, Name: name,
+		Video: &videoGrant{Room: breakoutRoom(call, n), RoomJoin: true, Hidden: true, CanPublish: &no, CanSubscribe: &no, CanPublishData: &yes}}, tokenLife)
+}
+
+// hook is the part of a LiveKit webhook Talk reads.
+type hook struct {
+	Event       string                 `json:"event"`
+	Room        *struct{ Name string } `json:"room"`
+	Participant *struct {
+		Identity string `json:"identity"`
+	} `json:"participant"`
+}
+
+// readHook checks a webhook's signature (a token of LiveKit's key whose
+// sha256 claim is the body's) and reads it.
+func (l *LiveKit) readHook(auth string, body []byte) (hook, error) {
+	var c lkClaims
+	_, err := jwt.ParseWithClaims(strings.TrimPrefix(auth, "Bearer "), &c, func(*jwt.Token) (any, error) { return []byte(l.Secret), nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(l.Key), jwt.WithLeeway(30*time.Second))
+	if err != nil {
+		return hook{}, ErrBadHook
+	}
+	sum := sha256.Sum256(body)
+	want := base64.StdEncoding.EncodeToString(sum[:])
+	if subtle.ConstantTimeCompare([]byte(c.Sha256), []byte(want)) != 1 {
+		return hook{}, ErrBadHook
+	}
+	var h hook
+	if err := json.Unmarshal(body, &h); err != nil {
+		return hook{}, ErrBadHook
+	}
+	return h, nil
+}
+
+// removeParticipant takes someone out of a call's LiveKit room. Not
+// there is no error.
+func (l *LiveKit) removeParticipant(ctx context.Context, call, user int64) error {
+	return l.removeFrom(ctx, roomName(call), user)
+}
+
+// removeFrom takes someone out of one LiveKit room (a breakout room too).
+func (l *LiveKit) removeFrom(ctx context.Context, room string, user int64) error {
+	_, err := l.twirp(ctx, "RemoveParticipant", room, map[string]string{"room": room, "identity": strconv.FormatInt(user, 10)})
+	return err
+}
+
+// deleteRoom closes a call's LiveKit room, which disconnects everyone
+// still in it: a call that is over here is over for every device, even
+// one whose event stream is down. Not there is no error.
+func (l *LiveKit) deleteRoom(ctx context.Context, call int64) error {
+	return l.deleteNamed(ctx, roomName(call))
+}
+
+// deleteNamed closes one LiveKit room (a breakout room too).
+func (l *LiveKit) deleteNamed(ctx context.Context, room string) error {
+	_, err := l.twirp(ctx, "DeleteRoom", room, map[string]string{"room": room})
+	return err
+}
+
+// sendData sends a small message to everyone in a call's room over
+// LiveKit's reliable data channel, under a topic the pages listen for (a
+// meeting's lobby changed: "hearth.lobby"). A room not there is no
+// error: nobody is in it to tell.
+func (l *LiveKit) sendData(ctx context.Context, call int64, topic string, data []byte) error {
+	return l.sendTo(ctx, roomName(call), topic, data)
+}
+
+// sendTo is sendData to one LiveKit room (a breakout room too).
+func (l *LiveKit) sendTo(ctx context.Context, room, topic string, data []byte) error {
+	// The nonce lets LiveKit drop a repeat of the same request.
+	nonce := make([]byte, 16)
+	_, _ = rand.Read(nonce)
+	_, err := l.twirp(ctx, "SendData", room, map[string]any{"room": room, "data": data, "kind": "RELIABLE", "topic": topic, "nonce": nonce})
+	return err
+}
+
+// participants says who LiveKit has in a call's room now (by user id);
+// none when the room is not there (closed, or never opened).
+func (l *LiveKit) participants(ctx context.Context, call int64) ([]int64, error) {
+	return l.participantsIn(ctx, roomName(call))
+}
+
+// participantsIn says who LiveKit has in one LiveKit room (by user id).
+func (l *LiveKit) participantsIn(ctx context.Context, room string) ([]int64, error) {
+	body, err := l.twirp(ctx, "ListParticipants", room, map[string]string{"room": room})
+	if err != nil || body == nil {
+		return nil, err
+	}
+	var out struct {
+		Participants []struct {
+			Identity string `json:"identity"`
+		} `json:"participants"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("livekit: participants: %w", err)
+	}
+	ids := make([]int64, 0, len(out.Participants))
+	for _, p := range out.Participants {
+		if id, ok := userOf(p.Identity); ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// twirp calls one method of LiveKit's RoomService (its Twirp JSON API)
+// about one LiveKit room, with an admin token for that room alone (and
+// the right to close rooms). A room or participant not there (not_found)
+// is a nil body and no error.
+func (l *LiveKit) twirp(ctx context.Context, method, room string, in any) ([]byte, error) {
+	tok, err := l.sign(lkClaims{Video: &videoGrant{Room: room, RoomAdmin: true, RoomCreate: true}}, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(l.APIURL, "/")+"/twirp/livekit.RoomService/"+method, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	client := l.Client
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	msg, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	switch {
+	case res.StatusCode == http.StatusOK:
+		return msg, nil
+	case res.StatusCode == http.StatusNotFound && bytes.Contains(msg, []byte("not_found")):
+		return nil, nil
+	}
+	return nil, fmt.Errorf("livekit: %s: %s: %.200s", method, res.Status, msg)
+}

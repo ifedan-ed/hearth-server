@@ -1,0 +1,206 @@
+# Notes
+
+Notes keeps notebooks the way OneNote does: a notebook holds sections,
+and a section holds pages. A page can hold typed text, pictures, files,
+handwriting and sketches. Several people can write on the same page at
+once.
+
+Every page is also an ordinary Markdown file in your Files, under
+Notebooks, so the sync apps copy your notes to your computer and any
+Markdown editor can open them.
+
+![Notes with notebooks, sections, pages and a page open.](../images/notes.png)
+
+## Creating notebooks, sections and pages
+
+The navigation lists your notebooks under Notebooks, with their sections.
+The middle column lists the pages of the section you are in.
+
+1. Click New notebook (the plus beside Notebooks), type a name and click
+   Create. A new notebook starts with one section, General.
+2. To add another section, open the notebook's menu and click New
+   section.
+3. Select the section, then click New page above its list of pages.
+
+A notebook's menu also has Rename, Colour, Share, Show in Files and
+Delete. A
+section's menu has New page, Rename, Colour and Delete.
+
+The arrow beside a notebook folds its sections away, and opens them
+again. This browser remembers which notebooks you folded. The notebook
+you are in stays open: opening one of its sections unfolds it, and if
+you fold it, the section you are in stays in the list.
+
+Your default folder is the section Notes in the notebook Notes. A new
+page made with no section of your own open (New page with nothing open,
+or with a notebook shared with you read-only) goes there, and Hearth
+makes the folder when it is missing. You can move pages out of it and
+empty it, but not rename, move or delete it or its notebook. Files, file
+managers connected over WebDAV and the sync apps refuse that too, and
+so they do for the Notebooks folder that holds them. A page the Copilot
+writes for you goes there too, unless you name a notebook.
+
+Pages are saved as you type. Search pages, above the list, finds pages by
+their words.
+
+## Writing on a page
+
+Type the title at the top, then the page. The toolbar has Undo and Redo;
+Bold, Italic, Underline, Strikethrough and Highlight; headings; Bulleted
+list, Numbered list and To-do list; Quote, Code and Table; and:
+
+- Link to a page: a link to another page in your notes. That page then
+  shows yours under "Linked from".
+- Picture or file: adds a picture or attaches a file. You can also paste
+  or drop them onto the page.
+- Ink (draw with a pen): a drawing area on the page.
+- Sketch: a drawing in Excalidraw, kept on the page as a picture.
+
+### Tables
+
+Table adds a table of three rows and three columns, the first row its
+headings. Tab moves to the next cell. While the cursor is in a table, a
+second row of buttons shows under the toolbar:
+
+- Add row above and Add row below.
+- Delete row. Deleting the first row makes the next one the headings.
+- Add column left and Add column right.
+- Delete column.
+- Align left, Align centre and Align right: the column the cursor is in.
+  The column's alignment shows pressed; press it again for none. A new
+  row lines up with its columns; a new column starts with none.
+- Delete table.
+
+Undo takes back one button press at a time. The page's file keeps the
+table as a Markdown table, so other apps that read Markdown show it too.
+
+The usual keys work: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z and Ctrl+Shift+Z (Cmd
+on a Mac).
+
+> Note: When your organisation has Dictate, its button in the toolbar
+> turns speech into text at the cursor.
+
+### Drawing with a pen
+
+On a tablet with a pen, write on the page: the pen draws at any time,
+with its pressure, and its eraser end erases. With a mouse or a finger,
+click Draw first; the button shows a tick while Draw is on, and clicking
+it again ends drawing.
+
+In Draw, one finger draws and two fingers scroll or zoom the page. A
+hand resting on the screen while the pen writes leaves no marks. To draw
+with the pen only and scroll with a finger, choose Pen only in the
+drawing's More menu; this device remembers it.
+
+The tools while drawing:
+
+- Pen and Highlighter. Click the colour button (or the chosen tool
+  again) for five colours and Thin, Medium or Thick. The highlighter lies
+  under the pen's lines.
+- Eraser: its options button chooses Whole strokes, which takes every
+  stroke it touches, or Part, which erases only what is under it.
+- Lasso: draw a loop round strokes to select them, drag the selection to
+  move it, or click Delete selection.
+- Undo and Redo, also Ctrl+Z and Ctrl+Shift+Z. On a narrow screen Redo
+  is in the More menu.
+
+A drawing keeps its size beside the text at any window width. The More
+menu has Make the drawing taller, which adds room, and Remove the
+drawing.
+
+## Organising pages
+
+Each page's menu (Page actions) has:
+
+- Move to section…;
+- Also file in…, to list the page in another section as well, without a
+  copy; Take out of this section removes it from a section it was filed
+  in this way;
+- Versions, the page's earlier versions;
+- Copy link, for a link straight to the page;
+- Full width, so the page fills a wide window;
+- Delete.
+
+To rename a page, change its title at the top of the page.
+
+To move or delete several pages at once, select them in the list (Ctrl
+or Shift with a click, or a long press on a phone) and use the bar that
+appears.
+
+## Writing together
+
+Anyone who can edit the page and has it open sees your typing at once,
+and you see theirs, with who else is on the page.
+
+## Sharing a notebook
+
+Open the notebook's menu and click Share. Sharing a notebook is sharing
+its folder: it appears in the other person's Notes, read only or editable
+as you chose. See [Sharing](sharing.md).
+
+When someone shares a notebook with you, the notification opens it in
+Notes. The first time, click Add to my notes to keep it there.
+
+### Links to a notebook
+
+A link to a notebook, or to one of its sections, lets people read it.
+They cannot edit or upload through it, so the link offers only Can
+view. Anyone with the link sees the sections and their pages, with the
+page they picked beside the list. On a phone they see the list first,
+and the page opens over it with a way back. Each page has its own
+address, so you can send a link to one page.
+
+If the notebook is also shared with someone directly and they are
+signed in, the link opens it in their own Notes. They can edit it there
+if their share lets them. Anyone else who is signed in sees the same
+read-only page as everyone else. To let someone add a notebook to their
+Notes, share it with them; a link alone does not.
+
+## Clipping from the web
+
+1. Go to Settings > Notes.
+2. Under Web clipper, drag Clip to Hearth to your browser's bookmarks
+   bar.
+3. On any web page, click the bookmark. It clips your selection, or the
+   page's main text when nothing is selected, with its pictures.
+4. Choose the Section and click Save to Notes.
+
+## Importing notes
+
+Click Import notes in the navigation, choose where the notes come From,
+and pick the file:
+
+- Joplin (.jex);
+- Evernote (.enex);
+- OneNote (.onepkg, .one, .zip, .mht): a whole notebook exported from
+  OneNote for Windows, a notebook folder downloaded from OneDrive, one
+  section, or a page saved as a single web page;
+- Markdown notes (.zip), including Joplin's and Obsidian's Markdown
+  exports;
+- Notes folder in Files.
+
+Each import makes new notebooks; links between the imported notes stay
+links. The dialog shows the upload's progress and ends with what was
+imported and what was not, under Not imported.
+
+From OneNote, sections keep their order and colours, and pages their
+order and dates. Text keeps its formatting, lists, to-do boxes, tags and
+tables. Pictures and attached files come along, and pen drawings become
+ink you can go on drawing on.
+
+> Note: Password-protected OneNote sections cannot be read. Remove the
+> password in OneNote first.
+
+## Notes as files
+
+Every page is a Markdown file at Notebooks/notebook/section/page.md in
+your Files, with its pictures, drawings and sketches in the notebook's
+_resources folder. This means:
+
+- the desktop and phone sync apps keep a copy of your notes;
+- versions, trash and sharing work as for any file;
+- a page changed outside Notes shows the change the next time you open
+  it.
+
+> Note: Notes are not end-to-end encrypted, so search and the
+> [Copilot](copilot.md) can read them, with your permissions.

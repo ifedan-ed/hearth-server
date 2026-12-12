@@ -1,0 +1,111 @@
+# Hearth with its Postgres and Valkey on one server (SELF-HOSTING.md).
+# Copy this file and .env.example to a folder such as /srv/hearth,
+# rename .env.example to .env, fill it in, and replace hearth.example.org.
+name: hearth
+
+x-hearth-environment: &env
+  PUBLIC_URL: https://hearth.example.org
+  DATABASE_URL: postgres://hearth:${POSTGRES_PASSWORD}@hearth-postgres:5432/hearth?sslmode=disable
+  VALKEY_URL: redis://default:${VALKEY_PASSWORD}@hearth-valkey:6379/0
+  MASTER_KEY_FILE: /run/hearth/master.key
+  STORAGE: local
+  STORAGE_DIR: /data/files
+  SYNC_LINEAGE_DIR: /data/sync-lineage
+  SCRATCH_DIR: /data/scratch
+  # The Docker network's gateway, where the proxy's connections come from.
+  TRUSTED_PROXIES: 172.31.184.1
+  # The engines inside the image.
+  FFMPEG_PATH: /usr/local/bin/ffmpeg
+  PDF_ENGINE: /usr/local/bin/hearth-pdf
+  PDF_FONTS_DIR: /usr/local/share/typst/fonts
+  IMAGE_ENGINE: /usr/local/bin/hearth-image
+  OCR_HELPER: /usr/local/bin/hearth-ocr
+  OCR_MODELS_DIR: /usr/local/share/hearth-ocr/models
+  TYPST_ENGINE: /usr/local/bin/typst
+  TYPST_FONTS: /usr/local/share/typst/fonts
+  # Backups (step 7).
+  BACKUP_RESTIC: /usr/local/bin/restic
+  BACKUP_WORK_DIR: /data/backup-work
+  # Mail for invitations and codes (optional):
+  # MAIL_SMTP_HOST: smtp.example.org
+  # MAIL_SMTP_PORT: "465"
+  # MAIL_SMTP_TLS: tls
+  # MAIL_SMTP_USERNAME: hearth@example.org
+  # MAIL_SMTP_PASSWORD_FILE: /run/hearth/smtp-password
+  # MAIL_FROM: hearth@example.org
+
+services:
+  hearth:
+    image: ghcr.io/ifedan-ed/hearth:${HEARTH_TAG:?set HEARTH_TAG in .env}
+    restart: unless-stopped
+    env_file: .env
+    environment: *env
+    volumes:
+      - ./data/files:/data/files
+      - ./data/sync-lineage:/data/sync-lineage
+      - scratch:/data/scratch
+      - backup-work:/data/backup-work
+      - ./secrets/master.key:/run/hearth/master.key:ro
+    ports:
+      - 127.0.0.1:8080:8080
+    depends_on:
+      hearth-postgres: { condition: service_healthy }
+      hearth-valkey: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "/hearth", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 4g
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 80s
+
+  hearth-postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_USER: hearth
+      POSTGRES_DB: hearth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+      - ./postgres:/etc/postgresql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hearth -d hearth"]
+      interval: 10s
+      retries: 10
+    shm_size: 256m
+    stop_grace_period: 60s
+    mem_limit: 2g
+
+  hearth-valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --appendonly yes --save '' --maxmemory 256mb --maxmemory-policy noeviction"]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}
+    volumes:
+      - ./data/valkey:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -qx PONG"]
+      interval: 10s
+      retries: 10
+    mem_limit: 320m
+
+volumes:
+  scratch:
+  backup-work:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.184.0/24
+          gateway: 172.31.184.1

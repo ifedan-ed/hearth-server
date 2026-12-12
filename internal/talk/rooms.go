@@ -1,0 +1,683 @@
+package talk
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+
+	"hearth/internal/db"
+	"hearth/internal/db/store"
+)
+
+// Rooms and their members. A room is direct (two people; one Standard
+// and one Encrypted room per pair at most) or a group (named, with an owner). Making a room needs no keys:
+// the first message's sender makes generation 1 (rotate is set on a new
+// room), so a room can be started with people who have not opened Talk.
+
+// maxMembers bounds a group made or grown in one request.
+const maxMembers = 5000
+
+// Authorize says whether the person is a member of the room: the access
+// rule of every route that names a room (internal/httpapi, TalkRoom). It
+// gives their role.
+func (s *Service) Authorize(ctx context.Context, uid, room int64) (string, error) {
+	role, err := store.New(s.d.Pool).TalkMemberRole(ctx, store.TalkMemberRoleParams{RoomID: room, UserID: uid})
+	if db.NotFound(err) {
+		return "", ErrNoRoom
+	}
+	return role, err
+}
+
+// NewRoom is a room to make.
+type NewRoom struct {
+	// Kind: "direct" or "group".
+	Kind string
+	// Name and Description of a group.
+	Name        string
+	Description string
+	// Members besides the maker: one for a direct room; any number,
+	// none too, for a group (people are added later).
+	Members []int64
+	// Open: who can find a group and join it by themselves.
+	Open Openness
+	// Standard: the room's kind (plain.go), chosen when it is made and
+	// never changed. Nil takes the kind's default (StandardByDefault).
+	Standard *bool
+}
+
+// StandardByDefault is a new room's kind when the maker chose none
+// (Maintainer, 2026-12-04): a one-to-one chat is Encrypted; a group, and so
+// one open to a team, is Standard.
+func StandardByDefault(kind string) bool { return kind == "group" }
+
+// standardOf is the kind a new room is made as.
+func (n NewRoom) standardOf() bool {
+	if n.Standard != nil {
+		return *n.Standard
+	}
+	return StandardByDefault(n.Kind)
+}
+
+// A pair's direct rooms: at most one of each kind, Standard and
+// Encrypted (Maintainer, 2026-12-09), held by the unique index
+// talk_rooms_direct_pair_kind on the pair and the kind. Their keys
+// (direct_key, itself unique, which Note to self's ON CONFLICT needs):
+// the pair's first chat is "<low>:<high>", the key one chat per pair
+// had before, so a release from before both kinds still finds it; a
+// second chat, of the other kind, has its kind after the pair.
+
+// directKey is the key of a pair's first direct room.
+func directKey(a, b int64) string {
+	low, high := pair(a, b)
+	return low + ":" + high
+}
+
+// pair is the two ids as text, lower first: the first two fields of
+// every key of the pair's direct rooms.
+func pair(a, b int64) (low, high string) {
+	if a > b {
+		a, b = b, a
+	}
+	return strconv.FormatInt(a, 10), strconv.FormatInt(b, 10)
+}
+
+// secondKey is the key of a pair's second direct room, of kind standard.
+func secondKey(a, b int64, standard bool) string {
+	if standard {
+		return directKey(a, b) + ":standard"
+	}
+	return directKey(a, b) + ":encrypted"
+}
+
+// pickDirect is the pair's room that a request for a direct chat means
+// (decisions.md, "Two direct chats per pair"): the one of the kind asked
+// for; with no kind asked, the one that exists, Standard first. False:
+// none fits, so one is made.
+func pickDirect(rooms []store.TalkDirectRoomsRow, want *bool) (int64, bool) {
+	var found *store.TalkDirectRoomsRow
+	for i, r := range rooms {
+		switch {
+		case want != nil && r.Standard == *want:
+			return r.ID, true
+		case want == nil && (found == nil || r.Standard):
+			found = &rooms[i]
+		}
+	}
+	if found == nil {
+		return 0, false
+	}
+	return found.ID, true
+}
+
+// CreateRoom makes a room with the person as owner: a direct room (one
+// of each kind per pair; one that exists already is given back as it
+// is, pickDirect) or a group, which may start with the person alone
+// (conversations.go).
+func (s *Service) CreateRoom(ctx context.Context, p Person, n NewRoom) (int64, error) {
+	members := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(n.Members))), func(id int64) bool { return id == p.ID })
+	switch {
+	case n.Kind == "direct" && (len(members) != 1 || n.Open != Openness{}), n.Kind == "group" && len(members) > maxMembers,
+		n.Kind != "direct" && n.Kind != "group":
+		return 0, ErrBadMembers
+	}
+	q := store.New(s.d.Pool)
+	if len(members) > 0 {
+		people, err := q.TalkPeople(ctx, members)
+		if err != nil {
+			return 0, err
+		}
+		if len(people) != len(members) {
+			return 0, ErrBadMembers
+		}
+	}
+	if n.Kind == "group" {
+		return s.createGroup(ctx, p, n, members)
+	}
+	return s.openDirect(ctx, p, members[0], n)
+}
+
+// openDirect gives the pair's direct room that n means, making it when
+// there is none. Two starts at once (both people, or two tabs) race on
+// the keys' and the index's uniqueness: the one that lost looks again
+// and finds the winner's room, or, when the winner made the other kind,
+// makes its own as the pair's second.
+func (s *Service) openDirect(ctx context.Context, p Person, peer int64, n NewRoom) (int64, error) {
+	q := store.New(s.d.Pool)
+	low, high := pair(p.ID, peer)
+	for try := 0; ; try++ {
+		rooms, err := q.TalkDirectRooms(ctx, store.TalkDirectRoomsParams{Low: low, High: high})
+		if err != nil {
+			return 0, err
+		}
+		if id, ok := pickDirect(rooms, n.Standard); ok {
+			// Started again: back in the person's list if they had hidden it.
+			return id, s.unhide(ctx, p, id)
+		}
+		standard := n.standardOf()
+		key := directKey(p.ID, peer)
+		if len(rooms) > 0 {
+			key = secondKey(p.ID, peer, standard)
+		}
+		id, err := s.makeDirect(ctx, p, peer, key, standard)
+		// Two lookups and a lost race at most: past that, something
+		// other than a race is wrong, and it is said.
+		if db.IsUniqueViolation(err) && try < 2 {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		s.publish(ctx, []int64{peer, p.ID}, event{T: "room", Room: id})
+		return id, nil
+	}
+}
+
+// makeDirect makes a direct room under key with its two members.
+func (s *Service) makeDirect(ctx context.Context, p Person, peer int64, key string, standard bool) (int64, error) {
+	var id int64
+	err := db.InTx(ctx, s.d.Pool, func(q *store.Queries) error {
+		r, err := q.TalkCreateRoom(ctx, store.TalkCreateRoomParams{Kind: "direct", DirectKey: &key, CreatedBy: &p.ID, Members: 2, Standard: standard})
+		if err != nil {
+			return err
+		}
+		id = r.ID
+		if err := q.TalkAddMember(ctx, store.TalkAddMemberParams{RoomID: id, UserID: p.ID, Role: "owner"}); err != nil {
+			return err
+		}
+		return q.TalkAddMember(ctx, store.TalkAddMemberParams{RoomID: id, UserID: peer, Role: "member"})
+	})
+	return id, err
+}
+
+// Member is one member as a room's details show them.
+type Member struct {
+	User        int64  `json:"user"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+	Guest       bool   `json:"guest"`
+	Role        string `json:"role"`
+	ReadSeq     int64  `json:"readSeq"`
+	// Pending: no Talk keys yet, so they see the room without its
+	// messages until they open Talk and a member's device answers.
+	Pending bool `json:"pending"`
+}
+
+// Details is a room's members (the first 500, by name) and, in a
+// Standard room, the guests who came by its link (guests.go).
+type Details struct {
+	Members []Member `json:"members"`
+	Guests  []Guest  `json:"guests"`
+}
+
+// RoomDetails gives a room's members.
+func (s *Service) RoomDetails(ctx context.Context, room int64) (Details, error) {
+	rows, err := store.New(s.d.Pool).TalkMembers(ctx, store.TalkMembersParams{RoomID: room, Limit: 500})
+	if err != nil {
+		return Details{}, err
+	}
+	out := Details{Members: make([]Member, len(rows)), Guests: []Guest{}}
+	for i, r := range rows {
+		out.Members[i] = Member{User: r.UserID, Username: r.Username, DisplayName: r.DisplayName, Guest: r.Kind == "guest",
+			Role: r.Role, ReadSeq: r.ReadSeq, Pending: !r.HasKeys}
+	}
+	guests, err := store.New(s.d.Pool).TalkGuests(ctx, store.TalkGuestsParams{RoomID: room, Limit: 500})
+	for _, g := range guests {
+		out.Guests = append(out.Guests, Guest{ID: g.ID, Name: g.Name})
+	}
+	return out, err
+}
+
+// GenWrap is a room key generation wrapped for one person.
+type GenWrap struct {
+	Gen  int32  `json:"gen"`
+	Wrap []byte `json:"wrap"`
+}
+
+// Joiner is someone to add, with every generation wrapped for them by the
+// adding member's device (they read the history from before they joined;
+// Maintainer, 2026-11-28). Someone without Talk keys comes with no wraps.
+type Joiner struct {
+	User  int64     `json:"user"`
+	Wraps []GenWrap `json:"wraps,omitempty"`
+}
+
+// checkWraps holds wraps to exactly one per generation 1..gen, each for
+// the identity fp.
+func checkWraps(wraps []GenWrap, gen int32, fp string) error {
+	if int32(len(wraps)) != gen {
+		return ErrStale
+	}
+	seen := make(map[int32]bool, len(wraps))
+	for _, w := range wraps {
+		if w.Gen < 1 || w.Gen > gen || seen[w.Gen] || !WrapFor(w.Wrap, fp) {
+			return ErrBadKeys
+		}
+		seen[w.Gen] = true
+	}
+	return nil
+}
+
+// AddMembers adds people to a group. Under the room's lock, so the
+// generation the wraps cover cannot move meanwhile.
+func (s *Service) AddMembers(ctx context.Context, p Person, room int64, joiners []Joiner) error {
+	if len(joiners) == 0 || len(joiners) > maxMembers {
+		return ErrBadMembers
+	}
+	ids := make([]int64, len(joiners))
+	for i, j := range joiners {
+		ids[i] = j.User
+	}
+	q := store.New(s.d.Pool)
+	people, err := q.TalkPeople(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if len(people) != len(slices.Compact(slices.Sorted(slices.Values(ids)))) {
+		return ErrBadMembers
+	}
+	keys, err := q.TalkPublicKeys(ctx, ids)
+	if err != nil {
+		return err
+	}
+	fp := map[int64]string{}
+	for _, k := range keys {
+		fp[k.UserID] = k.Fingerprint
+	}
+	var everyone []int64
+	err = db.InTx(ctx, s.d.Pool, func(q *store.Queries) error {
+		r, err := q.TalkRoomForUpdate(ctx, room)
+		if err != nil {
+			return err
+		}
+		if r.Kind != "group" {
+			return ErrNotAllowed
+		}
+		for _, j := range joiners {
+			f, keyed := fp[j.User]
+			if keyed && r.Gen > 0 {
+				if err := checkWraps(j.Wraps, r.Gen, f); err != nil {
+					return err
+				}
+			} else if len(j.Wraps) > 0 {
+				return ErrBadKeys
+			}
+			if err := q.TalkAddMember(ctx, store.TalkAddMemberParams{RoomID: room, UserID: j.User, Role: "member", ReadSeq: 0}); err != nil {
+				return err
+			}
+			for _, w := range j.Wraps {
+				if err := q.TalkInsertRoomKey(ctx, store.TalkInsertRoomKeyParams{RoomID: room, Gen: w.Gen, UserID: j.User, Wrap: w.Wrap}); err != nil {
+					return err
+				}
+			}
+		}
+		if err := q.TalkCountMembers(ctx, room); err != nil {
+			return err
+		}
+		everyone, err = q.TalkMemberIDs(ctx, room)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.publish(ctx, everyone, event{T: "room", Room: room})
+	return nil
+}
+
+// RemoveMember takes someone out of a group: themselves (leaving) or, by
+// its owner, anyone else. The next sender makes a new generation, so they
+// open nothing sent after.
+func (s *Service) RemoveMember(ctx context.Context, p Person, role string, room, uid int64) error {
+	if uid != p.ID && role != "owner" {
+		return ErrNotAllowed
+	}
+	// A group or a file's chat: anyone may leave (a file's chat is joined
+	// again by opening it). Nobody leaves a direct chat or a Note to self.
+	return s.removeMember(ctx, room, uid, func(kind string) bool { return kind == "group" || kind == "file" })
+}
+
+// DropFromFileRoom takes someone out of a file's chat because they can no
+// longer read the file (internal/talk/fileaccess decides): as leaving, the
+// next sender makes a new generation without them. Gone already is no
+// error.
+func (s *Service) DropFromFileRoom(ctx context.Context, room, uid int64) error {
+	err := s.removeMember(ctx, room, uid, func(kind string) bool { return kind == "file" })
+	if errors.Is(err, ErrNoRoom) {
+		return nil
+	}
+	return err
+}
+
+// removeMember takes uid out of room under the room's lock, when allows
+// says the room's kind may lose members: the member's row and key request go, the
+// room is marked to rotate, and its members and the one removed hear of it
+// (the removed person's list drops the room).
+func (s *Service) removeMember(ctx context.Context, room, uid int64, allows func(kind string) bool) error {
+	var everyone []int64
+	err := db.InTx(ctx, s.d.Pool, func(q *store.Queries) error {
+		r, err := q.TalkRoomForUpdate(ctx, room)
+		if err != nil {
+			return orNoRoomIfMissing(err)
+		}
+		if !allows(r.Kind) {
+			return ErrNotAllowed
+		}
+		n, err := q.TalkRemoveMember(ctx, store.TalkRemoveMemberParams{RoomID: room, UserID: uid})
+		if err != nil || n == 0 {
+			return orNoRoom(err)
+		}
+		if err := q.TalkDeleteRequest(ctx, store.TalkDeleteRequestParams{RoomID: room, UserID: uid}); err != nil {
+			return err
+		}
+		if err := q.TalkMarkRotate(ctx, room); err != nil {
+			return err
+		}
+		if err := q.TalkCountMembers(ctx, room); err != nil {
+			return err
+		}
+		everyone, err = q.TalkMemberIDs(ctx, room)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.publish(ctx, append(everyone, uid), event{T: "room", Room: room})
+	s.leftRoom(ctx, room, uid)
+	return nil
+}
+
+func orNoRoom(err error) error {
+	if err == nil {
+		return ErrNoRoom
+	}
+	return err
+}
+
+// AnswerRequest is a member's device giving a pending member every
+// generation of the room, wrapped for their identity.
+func (s *Service) AnswerRequest(ctx context.Context, p Person, room, uid int64, wraps []GenWrap) error {
+	q := store.New(s.d.Pool)
+	keys, err := q.TalkPublicKeys(ctx, []int64{uid})
+	if err != nil {
+		return err
+	}
+	if len(keys) != 1 {
+		return ErrNoKeys
+	}
+	err = db.InTx(ctx, s.d.Pool, func(q *store.Queries) error {
+		r, err := q.TalkRoomForUpdate(ctx, room)
+		if err != nil {
+			return err
+		}
+		if _, err := q.TalkMemberRole(ctx, store.TalkMemberRoleParams{RoomID: room, UserID: uid}); err != nil {
+			return orNoRoomIfMissing(err)
+		}
+		if err := checkWraps(wraps, r.Gen, keys[0].Fingerprint); err != nil {
+			return err
+		}
+		for _, w := range wraps {
+			if err := q.TalkInsertRoomKey(ctx, store.TalkInsertRoomKeyParams{RoomID: room, Gen: w.Gen, UserID: uid, Wrap: w.Wrap}); err != nil {
+				return err
+			}
+		}
+		return q.TalkDeleteRequest(ctx, store.TalkDeleteRequestParams{RoomID: room, UserID: uid})
+	})
+	if err != nil {
+		return err
+	}
+	s.publish(ctx, []int64{uid, p.ID}, event{T: "room", Room: room})
+	return nil
+}
+
+func orNoRoomIfMissing(err error) error {
+	if db.NotFound(err) {
+		return ErrNoRoom
+	}
+	return err
+}
+
+// Peer is the other person of a direct room.
+type Peer struct {
+	User        int64          `json:"user"`
+	Username    string         `json:"username"`
+	DisplayName string         `json:"displayName"`
+	Presence    *PresenceState `json:"presence,omitempty"`
+}
+
+// RoomView is one room in the list.
+type RoomView struct {
+	ID      int64     `json:"id"`
+	Kind    string    `json:"kind"`
+	Name    string    `json:"name"`
+	Gen     int32     `json:"gen"`
+	Rotate  bool      `json:"rotate"`
+	LastSeq int64     `json:"lastSeq"`
+	LastAt  time.Time `json:"lastAt"`
+	Members int32     `json:"members"`
+	ReadSeq int64     `json:"readSeq"`
+	// Msgs is how many written messages (kind 1) the room has; Unread how
+	// many of them come after the person's read point. Reactions count in
+	// neither.
+	Msgs   int64  `json:"msgs"`
+	Unread int64  `json:"unread"`
+	Role   string `json:"role"`
+	// Last is the last message people wrote (sealed; the device opens it
+	// for the list's line).
+	Last *Message `json:"last,omitempty"`
+	Peer *Peer    `json:"peer,omitempty"`
+	// Waiting: the person lacks this room's keys (they joined before
+	// having Talk keys) until a member's device gives them.
+	Waiting bool `json:"waiting"`
+	// Copilot: the Copilot is in this room (copilot.go).
+	Copilot bool `json:"copilot"`
+	// Standard: the server can read this room (plain.go); otherwise it is
+	// Encrypted. Fixed when the room is made.
+	Standard bool `json:"standard"`
+	// File: the file a "file" room is the chat of (files.go).
+	File int64 `json:"file,omitempty"`
+	// Description, Open, Link and Picture: a group's (conversations.go).
+	// Picture changes when the picture does (0: none); Link is the
+	// token of its link, if it has one.
+	Description string   `json:"description,omitempty"`
+	Open        Openness `json:"open"`
+	Link        string   `json:"link,omitempty"`
+	Picture     int64    `json:"picture,omitempty"`
+	// Call is the call going on in the room, if any (calls.go).
+	Call *Call `json:"call,omitempty"`
+	// ThreadUnread: replies the person has not read in the room's threads
+	// they are in (threads.go); Scheduled and ScheduledStale: their
+	// messages to send later here, and how many of them wait to be sealed
+	// again (scheduled.go).
+	// Favourite: among the person's favourites, listed first; PeerRead:
+	// in a direct chat, how far the other person has read (the quiet
+	// "read" mark under one's own messages).
+	Favourite bool `json:"favourite"`
+	// Muted: the person muted the chat (every device of theirs): its
+	// thread replies bring no notification, and the apps leave it out of
+	// their unread badge.
+	Muted          bool  `json:"muted"`
+	PeerRead       int64 `json:"peerRead,omitempty"`
+	ThreadUnread   int64 `json:"threadUnread"`
+	Scheduled      int64 `json:"scheduled"`
+	ScheduledStale int64 `json:"scheduledStale"`
+	// Pinned: the room has pinned messages (pins.go). A chat opened with
+	// none asks for no pins: opening a room stays one request.
+	Pinned bool `json:"pinned,omitempty"`
+}
+
+// RoomKey is one of the person's wraps, with its generation's record.
+type RoomKey struct {
+	Room        int64  `json:"room"`
+	Gen         int32  `json:"gen"`
+	Wrap        []byte `json:"wrap"`
+	Creator     int64  `json:"creator"`
+	CreatorPgen int32  `json:"creatorPgen"`
+	Commitment  []byte `json:"commitment"`
+	Signature   []byte `json:"signature"`
+}
+
+// KeyRequest is a pending member the person's device can give keys to.
+type KeyRequest struct {
+	Room   int64  `json:"room"`
+	User   int64  `json:"user"`
+	Pgen   int32  `json:"pgen"`
+	Public []byte `json:"public"`
+}
+
+// List is everything Talk's first screen needs, in one answer: the
+// person's state, their rooms, the room keys their device lacks (added
+// after keysAfter), the signing keys of the people in the lines shown,
+// and the key requests their device can answer.
+type List struct {
+	Me       Me           `json:"me"`
+	Rooms    []RoomView   `json:"rooms"`
+	Keys     []RoomKey    `json:"keys"`
+	KeysTo   int64        `json:"keysTo"`
+	Signers  []Signer     `json:"signers"`
+	Requests []KeyRequest `json:"requests"`
+	// Calls: this server has calls (a LiveKit); the Call button shows.
+	Calls bool `json:"calls"`
+}
+
+// Rooms gives the person's list. Its statements do not grow with the
+// number of rooms: the person, the rooms, the keys after n, the signers,
+// the requests, the direct peers' presence switches and, with calls on,
+// the calls going on.
+func (s *Service) Rooms(ctx context.Context, p Person, keysAfter int64) (List, error) {
+	me, err := s.MeOf(ctx, p)
+	if err != nil {
+		return List{}, err
+	}
+	q := store.New(s.d.Pool)
+	rows, err := q.TalkRoomList(ctx, p.ID)
+	if err != nil {
+		return List{}, err
+	}
+	out := List{Me: me, Rooms: make([]RoomView, len(rows)), Keys: []RoomKey{}, Requests: []KeyRequest{}, KeysTo: keysAfter, Calls: s.CallsOn()}
+	live, err := s.liveCalls(ctx, q, p.ID)
+	if err != nil {
+		return List{}, err
+	}
+	want := map[[2]int64]bool{}
+	var peers []int64
+	for i, r := range rows {
+		v := RoomView{ID: r.ID, Kind: r.Kind, Name: r.Name, Gen: r.Gen, Rotate: r.Rotate, LastSeq: r.LastSeq, LastAt: r.LastAt,
+			Members: r.Members, ReadSeq: r.ReadSeq, Msgs: r.Msgs, Unread: max(0, r.Msgs-r.ReadMsgs), Role: r.Role, Waiting: r.Waiting, Copilot: r.Copilot, Standard: r.Standard,
+			ThreadUnread: max(0, r.ThreadUnread), Scheduled: r.Scheduled, ScheduledStale: r.ScheduledStale,
+			Favourite: r.Favourite, Muted: r.Muted, PeerRead: r.PeerRead, Pinned: r.Pinned}
+		if r.FileID != nil {
+			v.File = *r.FileID
+		}
+		v.Description, v.Picture, v.Open.Org = r.Description, pictureStamp(r.PictureAt), r.OpenOrg
+		if r.OpenTeam != nil {
+			v.Open.Team = *r.OpenTeam
+		}
+		if r.LinkToken != nil {
+			v.Link = *r.LinkToken
+		}
+		if r.LastBody != nil {
+			h := HeadOf(r.LastBody)
+			v.Last = &Message{Room: r.ID, Seq: r.LastMsgSeq, Sender: r.LastSender, Kind: KindMessage, Gen: h.Generation, At: r.LastMsgAt, Body: r.LastBody}
+			want[[2]int64{h.Sender, int64(h.SenderPgen)}] = true
+		}
+		if c, ok := live[r.ID]; ok {
+			v.Call = &c
+		}
+		if r.PeerID != 0 {
+			v.Peer = &Peer{User: r.PeerID, Username: r.PeerUsername, DisplayName: r.PeerDisplayName}
+			peers = append(peers, r.PeerID)
+		}
+		out.Rooms[i] = v
+	}
+	if me.Ready {
+		keys, err := q.TalkRoomKeysAfter(ctx, store.TalkRoomKeysAfterParams{UserID: p.ID, N: keysAfter})
+		if err != nil {
+			return List{}, err
+		}
+		for _, k := range keys {
+			out.Keys = append(out.Keys, RoomKey{Room: k.RoomID, Gen: k.Gen, Wrap: k.Wrap, Creator: k.CreatorID, CreatorPgen: k.CreatorPgen,
+				Commitment: k.Commitment, Signature: k.Signature})
+			want[[2]int64{k.CreatorID, int64(k.CreatorPgen)}] = true
+			out.KeysTo = max(out.KeysTo, k.N)
+		}
+		reqs, err := q.TalkOpenRequests(ctx, p.ID)
+		if err != nil {
+			return List{}, err
+		}
+		for _, r := range reqs {
+			out.Requests = append(out.Requests, KeyRequest{Room: r.RoomID, User: r.UserID, Pgen: r.Pgen, Public: r.PublicBundle})
+		}
+	}
+	if out.Signers, err = s.signers(ctx, want); err != nil {
+		return List{}, err
+	}
+	pres, err := s.PresenceOf(ctx, peers)
+	if err != nil {
+		return List{}, err
+	}
+	for i := range out.Rooms {
+		if pr := out.Rooms[i].Peer; pr != nil {
+			st := pres[pr.User]
+			pr.Presence = &st
+		}
+	}
+	return out, nil
+}
+
+// Hide takes a direct chat or the person's Note to self out of their
+// list (every device of theirs) until a new written message comes in it,
+// as one puts away a conversation that is over; nothing is deleted, and
+// the other person's list is untouched. Starting the chat again (New
+// chat, Note to self) or a call in it brings it back at once. A group or
+// a file's chat is left instead (RemoveMember).
+func (s *Service) Hide(ctx context.Context, p Person, room int64) error {
+	n, err := store.New(s.d.Pool).TalkHide(ctx, store.TalkHideParams{RoomID: room, UserID: p.ID})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		// The route has checked membership: the room is of another kind.
+		return ErrNotHidable
+	}
+	s.publish(ctx, []int64{p.ID}, event{T: "room", Room: room})
+	return nil
+}
+
+// unhide puts a room the person hid back in their list.
+func (s *Service) unhide(ctx context.Context, p Person, room int64) error {
+	if err := store.New(s.d.Pool).TalkUnhide(ctx, store.TalkUnhideParams{RoomID: room, UserID: p.ID}); err != nil {
+		return err
+	}
+	s.publish(ctx, []int64{p.ID}, event{T: "room", Room: room})
+	return nil
+}
+
+// SetMuted mutes a room for the person or not, on all their devices, and
+// tells their other tabs and apps. Calls still ring in a muted chat: a
+// call is someone reaching for the person now.
+func (s *Service) SetMuted(ctx context.Context, p Person, room int64, on bool) error {
+	n, err := store.New(s.d.Pool).TalkSetMuted(ctx, store.TalkSetMutedParams{RoomID: room, UserID: p.ID, Muted: on})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNoRoom
+	}
+	s.publish(ctx, []int64{p.ID}, event{T: "room", Room: room})
+	return nil
+}
+
+// SetFavourite puts a room among the person's favourites (listed first)
+// or takes it out, and tells their other tabs.
+func (s *Service) SetFavourite(ctx context.Context, p Person, room int64, on bool) error {
+	n, err := store.New(s.d.Pool).TalkSetFavourite(ctx, store.TalkSetFavouriteParams{RoomID: room, UserID: p.ID, Favourite: on})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNoRoom
+	}
+	s.publish(ctx, []int64{p.ID}, event{T: "room", Room: room})
+	return nil
+}

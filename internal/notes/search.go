@@ -1,0 +1,129 @@
+package notes
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"hearth/internal/db/store"
+	"hearth/internal/files"
+	"hearth/internal/searchpage"
+)
+
+var wordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+// tsQuery makes the words someone typed into a Postgres text query that
+// matches pages holding every word, the last one also as a beginning
+// (search while typing).
+func tsQuery(q string) string {
+	words := wordRe.FindAllString(strings.ToLower(q), 12)
+	for i, w := range words {
+		words[i] = w + ":*"
+	}
+	return strings.Join(words, " & ")
+}
+
+// Search finds pages u can see by their words and titles, best first:
+// the first page of SearchPage.
+func (s *Service) Search(ctx context.Context, u files.User, query string, limit int) ([]NotePageRef, error) {
+	out, _, _, err := s.SearchPage(ctx, u, query, limit, 0)
+	return out, err
+}
+
+// SearchPage is one page of a search from place at in its order: the
+// pages u can see (each checked through Files, so a batch read may come
+// back shorter and the next is read), where the next page starts and
+// whether there is one.
+func (s *Service) SearchPage(ctx context.Context, u files.User, query string, limit, at int) ([]NotePageRef, int, bool, error) {
+	tq := tsQuery(query)
+	if tq == "" {
+		return []NotePageRef{}, 0, false, nil
+	}
+	keys, err := s.files.StorageKeys(ctx, u)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.TrimSpace(query))
+	read := func(off, n int) ([]store.SearchNotePagesRow, error) {
+		return s.q().SearchNotePages(ctx, store.SearchNotePagesParams{Keys: keys, Query: tq, Pattern: pattern, Off: int32(off), Lim: int32(n)})
+	}
+	refs := map[int64]NotePageRef{}
+	keep := func(batch []store.SearchNotePagesRow) ([]bool, error) {
+		ids := make([]int64, len(batch))
+		by := map[int64]NotePageRef{}
+		for i, r := range batch {
+			ids[i] = r.FileID
+			by[r.FileID] = NotePageRef{ID: r.ID, Title: r.Title, Snippet: snippet(r.Snippet, query)}
+		}
+		seen, err := s.refs(ctx, u, ids, by)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[string]NotePageRef, len(seen))
+		for _, r := range seen {
+			byID[r.ID] = r
+		}
+		ok := make([]bool, len(batch))
+		for i, r := range batch {
+			if x, found := byID[r.ID]; found {
+				ok[i], refs[r.FileID] = true, x
+			}
+		}
+		return ok, nil
+	}
+	rows, next, more, err := searchpage.Page(at, limit, read, keep)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	out := make([]NotePageRef, len(rows))
+	for i, r := range rows {
+		out[i] = refs[r.FileID]
+	}
+	return out, next, more, nil
+}
+
+// snippet is the start of a page's text, from the line holding the first
+// word searched for when there is one.
+func snippet(body, query string) string {
+	words := wordRe.FindAllString(strings.ToLower(query), 3)
+	lower := strings.ToLower(body)
+	for _, w := range words {
+		if i := strings.Index(lower, w); i > 0 {
+			start := strings.LastIndexByte(body[:i], '\n') + 1
+			body = body[start:]
+			break
+		}
+	}
+	body = strings.Join(strings.FieldsFunc(body, func(r rune) bool { return r == '\n' || r == '\r' }), " · ")
+	if r := []rune(body); len(r) > 160 {
+		body = strings.TrimRightFunc(string(r[:160]), unicode.IsSpace) + "…"
+	}
+	return body
+}
+
+// Recent are the pages changed last that u can see (the dashboard).
+func (s *Service) Recent(ctx context.Context, u files.User, limit int) ([]NotePageRef, error) {
+	keys, err := s.files.StorageKeys(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q().RecentNotePages(ctx, store.RecentNotePagesParams{Keys: keys, Lim: int32(limit * 3)})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(rows))
+	by := map[int64]NotePageRef{}
+	for _, r := range rows {
+		ids = append(ids, r.FileID)
+		by[r.FileID] = NotePageRef{ID: r.ID, Title: r.Title, Snippet: snippet(r.Snippet, "")}
+	}
+	out, err := s.refs(ctx, u, ids, by)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}

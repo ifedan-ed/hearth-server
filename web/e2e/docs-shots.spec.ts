@@ -1,0 +1,480 @@
+// The manual's screenshots (docs/manual/images): every screen the user
+// and administration guides show, with made-up sample data only, light
+// theme, on a computer (1440x900). Only when DESIGN_SHOTS=docs (the
+// switch the test runner passes through); the pictures go to screenshots/docs/,
+// and scripts/docs-images.mjs copies those the manual shows into
+// docs/manual/images.
+//
+//   DESIGN_SHOTS=docs E2E_COPILOT_STANDIN=1 npx playwright test docs-shots --project=desktop
+//
+// A shot that cannot be taken here (its service is missing) is logged
+// and skipped, so one missing service never costs the rest; the docs
+// check (npm run docs:check) then names the picture that is missing.
+import { expect, test, type Page } from '@playwright/test'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { audiobooks } from './audiobooks'
+import { adminPassword, api, makeUser, password, placeShare, signIn, signedIn, section, openDetails, uploadFile } from './helpers'
+import { boxes, connect, deliver, message } from './mail'
+
+test.skip(process.env.DESIGN_SHOTS !== 'docs', 'DESIGN_SHOTS is not docs')
+// Each action waits 15 s at most, so one missing screen costs little.
+test.use({ actionTimeout: 15_000 })
+test.skip(({ viewport }) => (viewport?.width ?? 1440) < 1000, 'the manual shows the computer layout')
+
+const dir = 'screenshots/docs'
+const fx = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name))
+const missed: string[] = []
+
+/** snap takes one picture of the page as it is, after it settles. */
+async function snap(page: Page, name: string) {
+  mkdirSync(dir, { recursive: true })
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+  await page.waitForTimeout(400)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: `${dir}/${name}.png` })
+}
+
+/** shot runs one picture's steps; a failure is logged, not fatal. */
+async function shot(page: Page, name: string, steps: () => Promise<void>) {
+  try {
+    await steps()
+    await snap(page, name)
+  } catch (e) {
+    missed.push(`${name}: ${(e as Error).message.split('\n')[0]}`)
+    await page.keyboard.press('Escape').catch(() => {})
+  }
+}
+
+const day = (offset: number, hour: number, min = 0) => {
+  const d = new Date()
+  // Monday of this week, so a week view shows the events whatever today is.
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset)
+  return `${d.toISOString().slice(0, 10)}T${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:00`
+}
+
+type Seed = { ids: Record<string, number>; space: string; table: number; board: number; notePage: number }
+let seeded: Promise<Seed> | null = null
+
+/** The demo people and their sample data, once per run. */
+async function seed(baseURL: string): Promise<Seed> {
+  const me = await makeUser(baseURL, 'alex', { displayName: 'Alex Morgan', email: 'alex@hearth.test' })
+  const sam = await makeUser(baseURL, 'sam', { displayName: 'Sam Okafor', email: 'sam@hearth.test' })
+  await makeUser(baseURL, 'priya', { displayName: 'Priya Nair', email: 'priya@hearth.test' })
+  const a = await api(baseURL, 'alex', password)
+  const put = async (path: string, body: Buffer | string) => (await a.call('PUT', `/files/content?path=${encodeURIComponent(path)}`, body)).id as number
+  for (const f of ['/Documents', '/Projects', '/Projects/Drafts', '/Holiday photos']) await a.call('POST', '/files/folder', { path: f })
+  const ids: Record<string, number> = {
+    plan: await put('/Projects/Project plan.pdf', fx('brochure.pdf')),
+    report: await put('/Projects/Report.pdf', fx('doc.pdf')),
+    form: await put('/Documents/Application form.pdf', fx('flat-form.pdf')),
+    lease: await put('/Documents/Lease.pdf', fx('tenancy-request.pdf')),
+    book: await put('/Documents/A short book.epub', fx('book.epub')),
+    pdfbook: await put('/Documents/Field guide.pdf', fx('indented-book.pdf')),
+    sunset: await put('/Holiday photos/Sunset.png', fx('sunset.png')),
+    photo: await put('/Holiday photos/Harbour.png', fx('photo.png')),
+  }
+  await put('/Projects/Budget 2026.csv', 'item,cost\nVenue,1200\nCatering,400\nPrinting,150\n')
+  await put('/Projects/Meeting notes.md', '# Meeting notes\n\n- Budget agreed\n- Venue booked for June\n')
+  await put('/Projects/Timeline.txt', 'March: drafts\nApril: review\nMay: print\n')
+  await put('/Projects/Drafts/Outline.md', '# Outline\n')
+  await a.call('POST', '/shares', { path: '/Projects', type: 'user', withId: sam.id, permissions: 3 }).catch(() => {})
+  await a.call('POST', '/shares', { path: '/Projects/Report.pdf', type: 'link', permissions: 1, label: 'For the board' })
+
+  // Someone else's folder, shared with Alex and added to their files.
+  const s = await api(baseURL, 'sam', password)
+  await s.call('POST', '/files/folder', { path: '/Club plans' })
+  const sh = await s.call('POST', '/shares', { path: '/Club plans', type: 'user', withId: me.id, permissions: 1 })
+  await s.dispose()
+  await placeShare(baseURL, 'alex', sh.id)
+
+  const cols = (await a.call('GET', '/pim/collections')).collections as { id: number; kind: string }[]
+  const cal = cols.find((c) => c.kind === 'calendar')!.id
+  const events: [string, number, number, number, number, string?][] = [
+    ['Team stand-up', 0, 9, 0, 30], ['Team stand-up', 1, 9, 0, 30], ['Team stand-up', 2, 9, 0, 30], ['Team stand-up', 3, 9, 0, 30],
+    ['Budget review', 1, 11, 0, 60, 'Room 2'], ['Lunch with Priya', 2, 12, 30, 60], ['Planning workshop', 3, 14, 0, 120, 'The Old Mill'],
+    ['Dentist', 4, 16, 0, 45],
+  ]
+  for (const [title, d, h, m, len, location] of events) {
+    const end = new Date(`${day(d, h, m)}Z`)
+    end.setMinutes(end.getMinutes() + len)
+    await a.call('POST', `/pim/calendars/${cal}/events`, { title, start: day(d, h, m), end: end.toISOString().slice(0, 19), timeZone: 'UTC', ...(location ? { location } : {}) })
+  }
+  const book = cols.find((c) => c.kind === 'addressbook')!.id
+  for (const [fn, email, phone, org] of [
+    ['Sam Okafor', 'sam@example.org', '+44 20 7946 0101', 'Contoso'], ['Priya Nair', 'priya@example.org', '+44 20 7946 0102', 'Contoso'],
+    ['Jordan Lee', 'jordan@example.org', '+1 555 0103', 'Fabrikam'], ['Maria Garcia', 'maria@example.org', '+34 600 000 104', ''],
+    ['Tomás Silva', 'tomas@example.org', '', 'Northwind'], ['Aiko Tanaka', 'aiko@example.org', '+81 3 0000 0106', ''],
+    ['Chen Wei', 'chen@example.org', '', 'Fabrikam'], ['Fatima Bello', 'fatima@example.org', '+234 800 000 0108', 'Contoso'],
+  ]) await a.call('POST', '/contacts', { book, contact: { fn, emails: [{ type: 'work', value: email }], ...(phone ? { phones: [{ type: 'cell', value: phone }] } : {}), ...(org ? { org } : {}) } })
+  for (const [summary, due, priority] of [['Send the invoice', 1, 1], ['Book the venue', 2, 0], ['Review the budget', 0, 0], ['Order name badges', 4, 0], ['Call the printer', 0, 0]] as const) {
+    await a.call('POST', '/tasks', { list: cal, task: { summary, ...(due ? { due: day(due + 7, 0).slice(0, 10) } : {}), ...(priority ? { priority } : {}) } })
+  }
+
+  const team = (await a.call('POST', '/teams', { name: 'Marketing', description: 'Campaigns, events and the brand' })).team
+  const space = await a.call('GET', `/space-of-team/${team.id}`)
+  const lib = (await a.call('GET', `/spaces/${space.id}/contents`)).libraries[0].id as number
+  for (const f of ['Brand guide.pdf', 'Campaign brief.md', 'Logo.png']) {
+    await a.call('PUT', `/spaces/${space.id}/libraries/${lib}/content?path=${encodeURIComponent('/' + f)}`, f.endsWith('.png') ? fx('photo.png') : f.endsWith('.pdf') ? fx('doc.pdf') : '# Campaign brief\n')
+  }
+
+  const nb = await a.call('POST', '/notes/notebooks', { name: 'Project' })
+  const notePage = await a.call('POST', `/notes/sections/${nb.sections[0].id}/pages`, { title: 'Kick-off meeting' })
+  for (const t of ['Ideas for the launch', 'Supplier list', 'Questions for the venue']) await a.call('POST', `/notes/sections/${nb.sections[0].id}/pages`, { title: t })
+
+  const table = await a.call('POST', '/tables', { title: 'Event tasks', template: 'tasks' })
+  await a.call('POST', `/tables/${table.id}/rows`, { rows: [
+    { title: 'Book the venue', status: 'In progress' }, { title: 'Send invitations', status: 'In progress' }, { title: 'Order catering', status: 'Not started' },
+    { title: 'Print programmes', status: 'Not started' }, { title: 'Arrange parking', status: 'In progress' }, { title: 'Hire a photographer', status: 'Not started' },
+  ] }).catch(() => {})
+
+  const board = await a.call('POST', '/deck/boards', { title: 'Website relaunch', color: '#0f6cbd' })
+  const stacks: number[] = []
+  for (const t of ['To do', 'Doing', 'Done']) stacks.push((await a.call('POST', `/deck/boards/${board.id}/stacks`, { title: t })).id)
+  const cards: [number, string, string?][] = [[0, 'Write the About page'], [0, 'Choose photos', 'Pick six from the shoot'], [0, 'Check links'], [1, 'New navigation', '- [x] Draft\n- [ ] Review\n- [ ] Ship'], [1, 'Contact form'], [2, 'Pick a typeface'], [2, 'Colour palette']]
+  for (const [st, title, description] of cards) await a.call('POST', `/deck/stacks/${stacks[st]}/cards`, { title, ...(description ? { description } : {}) })
+
+  await a.dispose()
+  return { ids, space: space.slug as string, table: table.id as number, board: board.id as number, notePage: notePage.id as number }
+}
+
+async function asAlex(page: Page, baseURL: string) {
+  seeded ??= seed(baseURL)
+  const s = await seeded
+  await page.emulateMedia({ colorScheme: 'light' })
+  await signIn(page, 'alex', password)
+  await signedIn(page)
+  return s
+}
+
+test('signed out', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await shot(page, 'signin', async () => {
+    await page.goto('/')
+    await expect(page.getByLabel('Username or email')).toBeVisible()
+  })
+})
+
+test('home, files and sharing', async ({ page, baseURL }) => {
+  test.setTimeout(240_000)
+  await asAlex(page, baseURL!)
+  await shot(page, 'home', async () => {})
+  await shot(page, 'home-files-first', async () => {})
+  await shot(page, 'files-folder', async () => {
+    await page.goto('/files/all/Projects')
+    await openDetails(page, 'Report.pdf')
+  })
+  await shot(page, 'sharing-panel', async () => {
+    await page.goto('/files/all')
+    const details = await openDetails(page, 'Projects')
+    await section(details, 'Sharing')
+  })
+  await shot(page, 'search-results', async () => {
+    await page.goto('/files/all')
+    await page.getByPlaceholder('Search', { exact: true }).first().fill('budget')
+    await expect(page.getByRole('listbox', { name: 'Search results' })).toBeVisible({ timeout: 15_000 })
+  })
+})
+
+test('settings', async ({ page, baseURL }) => {
+  await asAlex(page, baseURL!)
+  await shot(page, 'settings', async () => {
+    await page.goto('/settings/profile')
+    await expect(page.getByLabel('Display name')).toBeVisible()
+  })
+  await shot(page, 'settings-two-factor', async () => {
+    await page.goto('/settings/security')
+    await expect(page.getByText('Backup codes').first()).toBeVisible()
+  })
+  await shot(page, 'settings-appearance', async () => {
+    await page.goto('/settings/appearance')
+    await expect(page.getByText('Home layout')).toBeVisible()
+  })
+})
+
+test('spaces, notes, tables, deck', async ({ page, baseURL }) => {
+  test.setTimeout(180_000)
+  const s = await asAlex(page, baseURL!)
+  await shot(page, 'spaces-home', async () => {
+    await page.goto(`/spaces/${s.space}`)
+    await expect(page.getByRole('heading', { name: 'Marketing' }).first()).toBeVisible()
+  })
+  // The space published to the web, as a reader with no account sees it
+  // (the server's own pages: the same browser shows them signed in too).
+  await shot(page, 'spaces-published', async () => {
+    const a = await api(baseURL!, 'alex', password)
+    const at = await a.call('GET', `/space-at/${s.space}`)
+    const link = await a.call('POST', `/spaces/${at.space.id}/public-links`, { kind: 'space' })
+    await a.dispose()
+    await page.goto(link.path)
+    await expect(page.getByRole('navigation', { name: 'Space' })).toBeVisible()
+  })
+  await shot(page, 'notes', async () => {
+    await page.goto(`/notes/p/${s.notePage}`)
+    await page.waitForTimeout(1000)
+  })
+  await shot(page, 'tables-grid', async () => {
+    await page.goto(`/tables/${s.table}`)
+    await expect(page.getByText('Send invitations')).toBeVisible()
+  })
+  await shot(page, 'deck-board', async () => {
+    await page.goto(`/deck/board/${s.board}`)
+    await expect(page.getByText('New navigation')).toBeVisible()
+  })
+  await shot(page, 'deck-card', async () => {
+    await page.getByText('New navigation').click()
+    await page.waitForTimeout(800)
+  })
+})
+
+test('calendar, contacts, tasks, appointments', async ({ page, baseURL }) => {
+  await asAlex(page, baseURL!)
+  await shot(page, 'calendar-week', async () => {
+    await page.goto('/calendar')
+    await expect(page.getByText('Budget review').first()).toBeVisible()
+  })
+  await shot(page, 'calendar-event-editor', async () => {
+    await page.getByRole('button', { name: /^New event/ }).first().click()
+    await page.getByLabel('Title').fill('Team meeting')
+    await page.getByLabel('Location').fill('Room 2').catch(() => {})
+  })
+  await page.keyboard.press('Escape')
+  await shot(page, 'calendar-appointments', async () => {
+    await page.goto('/appointments')
+    await page.waitForTimeout(800)
+  })
+  await shot(page, 'contacts', async () => {
+    await page.goto('/contacts')
+    await page.getByText('Priya Nair').first().click()
+  })
+  await shot(page, 'contacts-editor', async () => {
+    await page.getByRole('button', { name: /^Edit/ }).first().click()
+  })
+  await page.keyboard.press('Escape')
+  await shot(page, 'tasks', async () => {
+    await page.goto('/tasks')
+    await page.getByRole('button', { name: 'All tasks' }).or(page.getByText('All tasks')).first().click()
+    await page.getByText('Send the invoice').first().click()
+  })
+})
+
+test('forms', async ({ page, baseURL, request }) => {
+  await asAlex(page, baseURL!)
+  const a = await api(baseURL!, 'alex', password)
+  const f = await a.call('POST', '/forms', { title: 'Launch party' })
+  await a.call('PUT', `/forms/${f.id}`, { version: f.version, title: 'Launch party', description: 'Tell us if you can come, so we can plan the food.', body: { sections: [{ id: 's1', questions: [
+    { id: 'come', kind: 'single', title: 'Can you come?', required: true, choices: ['Yes', 'No', 'Not sure yet'] },
+    { id: 'guests', kind: 'number', title: 'How many guests will you bring?', min: 0, max: 3, showIf: { match: 'all', conditions: [{ question: 'come', op: 'is', value: 'Yes' }] } },
+    { id: 'food', kind: 'multiple', title: 'What would you like to eat?', choices: ['Vegetarian', 'Fish', 'Meat'], other: true },
+    { id: 'most', kind: 'ranking', title: 'What matters most at a party?', choices: ['Music', 'Food', 'Company'] },
+    { id: 'rate', kind: 'scale', title: 'How was the last party?', min: 1, max: 5, lowLabel: 'Not great', highLabel: 'Great' },
+    { id: 'notes', kind: 'long', title: 'Anything else?' },
+  ] }] } })
+  await a.call('PUT', `/forms/${f.id}/settings`, { state: 'open', audience: 'anyone', thanks: 'Thank you, see you there.' })
+  const answers: Record<string, string | string[]>[] = [
+    { come: 'Yes', guests: '1', food: ['Fish'], rate: '5', notes: 'Can we have music?', 'most.0': '2', 'most.1': '3', 'most.2': '1' },
+    { come: 'Yes', guests: '2', food: ['Vegetarian', 'Other'], 'food.other': 'Rice', rate: '4', 'most.0': '1', 'most.1': '3', 'most.2': '2' },
+    { come: 'Not sure yet', food: ['Meat'], rate: '4', notes: 'I will know next week.', 'most.0': '3', 'most.1': '2', 'most.2': '1' },
+    { come: 'No', rate: '3' },
+  ]
+  for (const ans of answers) {
+    const form = new URLSearchParams()
+    for (const [k, v] of Object.entries(ans)) for (const x of [v].flat()) form.append(`q.${k}`, x)
+    await request.post(f.address, { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data: form.toString(), maxRedirects: 0 })
+  }
+  await a.dispose()
+  await shot(page, 'forms-editor', async () => {
+    await page.goto(`/forms/${f.id}`)
+    await page.getByRole('button', { name: /^Edit question: How many guests/ }).click()
+    await page.waitForTimeout(500)
+  })
+  await shot(page, 'forms-answers', async () => {
+    await page.goto(`/forms/${f.id}/answers`)
+    await expect(page.getByText('4 answers', { exact: true })).toBeVisible()
+  })
+  await shot(page, 'forms-settings', async () => {
+    await page.goto(`/forms/${f.id}/settings`)
+    await page.waitForTimeout(500)
+  })
+  await shot(page, 'forms-fill', async () => {
+    await page.goto(f.address)
+    await page.getByText('Yes', { exact: true }).click()
+  })
+})
+
+test('PDF, signing and the reader', async ({ page, baseURL }) => {
+  test.setTimeout(240_000)
+  const s = await asAlex(page, baseURL!)
+  await shot(page, 'pdf-workspace', async () => {
+    await page.goto(`/pdf/${s.ids.plan}`)
+    await expect(page.locator('.pdf-pageno')).toBeVisible({ timeout: 30_000 })
+  })
+  await shot(page, 'pdf-prepare-form', async () => {
+    await page.goto(`/pdf/${s.ids.lease}`)
+    await expect(page.locator('.pdf-pageno')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Prepare form' }).first().click()
+  })
+  await shot(page, 'pdf-sign-yourself', async () => {
+    await page.goto(`/pdf/signing/sign?file=${s.ids.lease}`)
+    await page.waitForTimeout(4000)
+  })
+  await shot(page, 'pdf-request', async () => {
+    await page.goto(`/pdf/signing/new?file=${s.ids.lease}`)
+    await page.waitForTimeout(4000)
+  })
+  await shot(page, 'reader-book', async () => {
+    await page.goto(`/reader/${s.ids.book}`)
+    await page.waitForTimeout(2500)
+  })
+  await shot(page, 'reader-library', async () => {
+    await page.goto('/files/library')
+    await page.waitForTimeout(1500)
+  })
+  // An audiobook, made in the run (audiobooks.ts: tones, no one's book).
+  await shot(page, 'reader-audiobook', async () => {
+    const id = await uploadFile(baseURL!, 'alex', '/Documents/The Lighthouse.m4b', audiobooks().m4b)
+    await page.goto(`/reader/${id}`)
+    await expect(page.getByRole('heading', { name: 'The Lighthouse' })).toBeVisible()
+    await page.waitForTimeout(1000)
+  })
+})
+
+test('photos', async ({ page, baseURL }) => {
+  await asAlex(page, baseURL!)
+  await shot(page, 'photos-timeline', async () => {
+    await page.goto('/photos')
+    await page.waitForTimeout(3000)
+  })
+  await shot(page, 'photos-viewer', async () => {
+    await page.locator('.ph-tile .ph-open').first().click()
+    await page.waitForTimeout(1500)
+  })
+})
+
+test('copilot', async ({ page, baseURL }) => {
+  test.skip(!process.env.E2E_COPILOT_STANDIN, 'the Copilot needs the stand-in model')
+  const admin = await api(baseURL!, 'admin', adminPassword())
+  await admin.call('POST', '/auth/confirm', { password: adminPassword() })
+  await admin.call('PUT', '/admin/copilot', { enabled: true, office: false, model: process.env.E2E_COPILOT_MODEL || 'standin' })
+  await admin.dispose()
+  await asAlex(page, baseURL!)
+  await shot(page, 'copilot-panel', async () => {
+    await page.goto('/files/all/Projects')
+    await page.getByRole('button', { name: 'Copilot', exact: true }).click()
+    const panel = page.getByRole('complementary', { name: 'Copilot' })
+    await panel.getByRole('textbox').fill('Find the budget file in my projects')
+    await panel.getByRole('textbox').press('Enter')
+    await page.waitForTimeout(4000)
+  })
+})
+
+test('mail', async ({ page, baseURL }) => {
+  test.setTimeout(180_000)
+  await asAlex(page, baseURL!)
+  await shot(page, 'mail-add-mailbox', async () => {
+    await page.goto('/mail/settings/add')
+    await page.waitForTimeout(800)
+  })
+  const list = boxes()
+  if (!list.length) {
+    missed.push('mail-inbox, mail-composer, mail-invitation: no test mail server')
+    return
+  }
+  const [box] = list
+  const mails: [string, string, string][] = [
+    ['Sam Okafor', 'Venue for June', 'The Old Mill has the main hall free on the 14th.'],
+    ['Priya Nair', 'Budget figures', 'Here are the numbers we talked about.'],
+    ['Jordan Lee', 'Printing quote', 'Quote attached for 500 programmes.'],
+    ['Maria Garcia', 'Photos from the shoot', 'A first selection is in the shared folder.'],
+    ['Contoso Events', 'Your booking is confirmed', 'Booking reference 4821.'],
+    ['Aiko Tanaka', 'Speaker list', 'Two more speakers said yes.'],
+  ]
+  for (const [fromName, subject, text] of mails) await deliver(box, message({ from: `${fromName.split(' ')[0].toLowerCase()}@example.org`, fromName, to: box.login, subject, text }))
+  await connect(baseURL!, 'alex', password, [box])
+  await shot(page, 'mail-inbox', async () => {
+    await page.goto('/mail')
+    await page.getByRole('option').filter({ hasText: 'Venue for June' }).first().click({ timeout: 30_000 })
+  })
+  await shot(page, 'mail-person-card', async () => {
+    await page.getByRole('option').filter({ hasText: 'Printing quote' }).first().click()
+    await page.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Jordan Lee', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Jordan Lee' }).getByRole('button', { name: 'Add to contacts' }).waitFor()
+  })
+  await page.keyboard.press('Escape')
+  await shot(page, 'mail-composer', async () => {
+    await page.getByRole('button', { name: /^New message|^Compose/ }).first().click()
+    await page.getByLabel('Subject').fill('Project plan')
+    await page.waitForTimeout(500)
+  })
+})
+
+test('references', async ({ page, baseURL }) => {
+  test.setTimeout(120_000)
+  await asAlex(page, baseURL!)
+  // Alex's library: a project's collections, a few made-up papers, and
+  // one paper twice (as PubMed and a publisher give it).
+  const a = await api(baseURL!, 'alex', password)
+  const lib = ((await a.call('GET', '/references/libraries')) as { libraries: { id: number; team?: number }[] }).libraries.find((l) => !l.team)!.id
+  const made = async (name: string, parent?: number) => ((await a.call('POST', `/references/libraries/${lib}/collections`, { name, parent })) as { id: number }).id
+  const review = await made('Literature review')
+  const methods = await made('Methods', review)
+  await made('Grant proposal')
+  const add = (csl: Record<string, unknown>, collection?: number) => a.call('POST', `/references/libraries/${lib}/items`, { csl: { type: 'article-journal', ...csl }, collection })
+  await add({ title: 'Remote patient monitoring in heart failure: a randomised trial', author: [{ family: 'Okafor', given: 'Sam' }], 'container-title': 'Contoso Medical Journal', issued: { 'date-parts': [[2024, 3]] }, DOI: '10.5555/cmj.2024.031' }, review)
+  await add({ title: 'Sampling strategies for community health surveys', author: [{ family: 'Nair', given: 'Priya' }], 'container-title': 'Contoso Methods', issued: { 'date-parts': [[2023]] } }, methods)
+  await add({ title: 'Telehealth adoption among rural clinics', author: [{ family: 'Morgan', given: 'A' }, { family: 'Nair', given: 'P' }], 'container-title': 'Contoso Health Rev', issued: { 'date-parts': [[2022, 9]] }, PMID: '99000001', DOI: '10.5555/chr.2022.9' }, review)
+  await add({ title: 'Telehealth Adoption Among Rural Clinics', author: [{ family: 'Morgan', given: 'Alex' }, { family: 'Nair', given: 'Priya' }, { family: 'Okafor', given: 'Sam' }], 'container-title': 'Contoso Health Review', issued: { 'date-parts': [[2022, 9, 14]] }, DOI: '10.5555/CHR.2022.9', abstract: 'Rural clinics adopted telehealth unevenly.' }, review)
+  await a.dispose()
+  await shot(page, 'references-library', async () => {
+    await page.goto(`/references/${lib}/c/${review}`)
+    await expect(page.getByRole('heading', { level: 1, name: 'Literature review' })).toBeVisible()
+  })
+  await shot(page, 'references-duplicates', async () => {
+    await page.goto(`/references/${lib}/duplicates`)
+    await expect(page.getByText('Same DOI')).toBeVisible()
+  })
+  await shot(page, 'references-merge', async () => {
+    await page.getByRole('button', { name: 'Merge' }).click()
+    await expect(page.getByRole('group', { name: 'Authors' })).toBeVisible()
+  })
+  await page.keyboard.press('Escape')
+})
+
+test('administration', async ({ page, baseURL }) => {
+  test.setTimeout(240_000)
+  seeded ??= seed(baseURL!)
+  await seeded
+  const admin = await api(baseURL!, 'admin', adminPassword())
+  await admin.call('POST', '/auth/confirm', { password: adminPassword() })
+  for (const g of ['Finance', 'Nursing']) await admin.call('POST', '/admin/groups', { name: g }).catch(() => {})
+  await admin.dispose()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await signIn(page, 'admin', adminPassword())
+  await signedIn(page)
+  const open = async (id: string) => {
+    await page.goto(`/admin/${id}`)
+    await page.waitForTimeout(800)
+  }
+  await shot(page, 'admin-user', async () => {
+    await open('users')
+    await page.getByText('Alex Morgan').first().click()
+  })
+  await page.keyboard.press('Escape')
+  await shot(page, 'admin-invite', async () => {
+    await open('invites')
+    await page.getByRole('button', { name: /^Invite/ }).first().click()
+  })
+  await page.keyboard.press('Escape')
+  for (const id of ['security', 'signin', 'mailboxes', 'audit', 'holds', 'backups', 'encryption', 'office', 'scan', 'index', 'copilot', 'apps']) {
+    const name = { scan: 'admin-virus-scan', index: 'admin-search-index', apps: 'admin-get-the-apps' }[id] ?? `admin-${id}`
+    await shot(page, name, () => open(id))
+  }
+  await shot(page, 'admin-external-storage', async () => {
+    await open('storage')
+    await page.getByRole('button', { name: /^Add/ }).first().click()
+  })
+})
+
+test.afterAll(() => {
+  if (missed.length) console.log('docs shots not taken:\n  ' + missed.join('\n  '))
+})

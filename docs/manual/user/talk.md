@@ -1,0 +1,666 @@
+# Talk
+
+Talk is chat and calls between the people in your organisation. You can
+have direct chats, groups, open conversations that anyone can join, and
+voice and video calls. A chat is Encrypted or Standard:
+
+- Encrypted: messages are encrypted on your device before they are
+  sent, so the server stores only sealed messages it cannot read.
+- Standard: the server can read the messages, so it can search them,
+  let guests in by a link and answer for the Copilot. A Standard chat
+  shows an open lock next to its name.
+
+This page covers:
+
+- starting chats and conversations;
+- writing messages, replies, threads and voice messages;
+- sharing files and sending messages later;
+- calls;
+- a file's chat and the Copilot in a chat;
+- Standard chats, their search and their guests;
+- bots, polls and reminders;
+- encryption and your devices.
+
+> Note: Talk is in the launcher only when your administrator has turned
+> it on.
+
+Talk looks like a phone's chat app: messages from the same person are
+grouped in bubbles with their picture, the time and read marks sit
+inside each bubble, and reactions show as small pills under it.
+
+## Starting a chat
+
+Select New above the chat list and choose:
+
+- New chat: a direct chat with one person, or a group with several. Find
+  people by name and add them. A group of three or more needs a Group
+  name. Select Start.
+- New conversation: a conversation with a name, a description and a
+  picture. It can start with nobody else in it; add people later, or let
+  people find it (see below).
+- Browse conversations: the open conversations you may join. Select Join
+  on one to take part.
+- Note to self: a chat with only you in it, for notes, links and
+  pictures.
+
+When you start a chat or a conversation, Kind chooses Encrypted or
+Standard. A direct chat starts as Encrypted, and a group or a
+conversation as Standard. The kind cannot be changed later.
+
+You can have two direct chats with the same person, one Encrypted and
+one Standard. Start a New chat with the person and choose the Kind:
+the chat of that kind opens, and it is made the first time. In the
+chat list both show the person's name; the Standard one has an open
+lock and the Encrypted one a closed lock.
+
+To narrow the list to the chats that match, type in Search chats above
+it. Messages that match in your Standard chats are listed above the
+chats; select one to open its chat.
+
+## Opening a conversation to others
+
+In a conversation's Chat details, Who can find it decides who sees it in
+Browse conversations: Invited people only, Everyone in the organisation,
+or A team.
+
+To give a conversation an address that any signed-in member can join
+by, select Make a link under Link. New link replaces the address, and
+Remove link ends it.
+
+In a Standard conversation, the link also lets in guests who have no
+account: they type a name and then read and write in the chat. Guests
+are listed under Members with "Guest" next to their name, and the owner
+can remove them. New link or Remove link shuts out every guest who came
+by the old link.
+
+People who join a conversation read its history from before they joined.
+
+## Writing a message
+
+Type in the message field and press Enter, or select Send.
+
+Each message shows "Sending" until it has left your device. If one says
+"Not sent", select Retry. Messages written while you are offline are
+sent when you are back online.
+
+- Emoji opens the emoji picker, with the emoji you used recently first.
+- GIFs and stickers opens GIPHY's GIFs and stickers, when your
+  administrator has turned them on, and your sticker packs. Its xkcd
+  tab finds a comic by number or words. Typing `/xkcd` and a number or
+  words in the message does the same.
+
+Everyone in a chat sees when you are typing, and whether you are Online,
+Away, or when you were last seen. You can turn each of these off in
+Settings > Talk.
+
+## Sending a sticker
+
+Select GIFs and stickers, then Stickers. Your recent stickers come
+first, then your packs. Select a sticker to send it. The search field
+finds stickers by their emoji, or by a word of the emoji's name, such as
+heart.
+
+A sticker is shown without a bubble, with its time underneath. Animated
+stickers play while they are on the screen.
+
+### Adding a pack from Telegram
+
+Your administrator must have set this up; otherwise there is no Pack
+link field.
+
+1. In Telegram, open the pack and copy its link. It looks like
+   `t.me/addstickers/<name>`.
+2. In the Stickers tab, select Packs.
+3. Paste the link, or the pack's name, into Pack link and select Add.
+
+The pack fills in as Hearth brings it in, which takes up to a few
+minutes for a large animated pack. A pack that someone on your server
+has added before is yours at once.
+
+> Note: Packs are added for you alone. Other people see the stickers you
+> send, and can add the same pack themselves.
+
+### Ordering and removing packs
+
+Select Packs in the Stickers tab. The arrows move a pack up or down, and
+Remove takes it out of your picker. Removing a pack does not change the
+stickers you already sent.
+
+A pack your administrator added for everyone is in your picker without
+you adding it. Hide takes it out of your picker; it is then listed under
+the others, and Show puts it back.
+
+## Formatting a message
+
+A message can be formatted with Markdown. What you type is what is
+sent; everyone's app draws it.
+
+| Type | To get |
+|---|---|
+| `**bold**` | bold |
+| `*italic*` or `_italic_` | italic |
+| `~~struck~~` | struck-through text |
+| `` `code` `` | code in a line |
+| three backticks on a line, the code, three backticks on a line | a block of code, with a Copy code button |
+| `> text` | a quote |
+| `- item` | a bulleted list; indent an item by two spaces to nest it |
+| `1. item` | a numbered list |
+| `- [ ] task` and `- [x] task` | a list with empty and ticked boxes |
+| `[words](https://example.com)` | a link |
+| `# Heading`, `## Heading` | a heading |
+| `---` on a line of its own | a line across the message |
+| rows of cells between `\|` with a row of dashes under the first | a table |
+
+Addresses that start with `http://`, `https://`, `www.` or `mailto:`
+become links without any marks. A wide table or a long
+block of code scrolls inside the message. To show a character that
+would otherwise format, put a backslash before it: `\*`.
+
+> Note: HTML is not formatted: it is shown as the characters you typed.
+> A picture is sent as an attachment, not with Markdown.
+
+To format without typing the marks:
+
+1. Select Formatting in the message field. On a phone it appears once
+   you have written something. A bar of buttons opens over the field.
+2. Select the words to format.
+3. Select Bold, Italic, Code, List, Quote or Link. Selecting a button
+   again takes its marks off.
+
+With a keyboard, Ctrl+B makes the selection bold, Ctrl+I italic and
+Ctrl+E code (Cmd on a Mac). Shift+Enter starts a new line without
+sending.
+
+Text copied with its formatting from a web page or a document is pasted
+with Markdown's marks in place of the formatting.
+
+The chat list, a reply's quote, the pinned bar and search show a
+message's words without the marks.
+
+## A message's actions
+
+Point at a message, select it, or on a phone touch and hold it, to show
+its actions: React, Reply, Reply in thread and Copy. They are there on
+everyone's messages, not only your own. Copy puts the message's words on
+the clipboard; on a phone, holding a message shows these actions rather
+than selecting text. With a mouse, a right click shows them too.
+
+## Replying to a message
+
+Select Reply on a message to quote it in your answer. On a touch
+screen, you can also swipe the message to the right. Select Cancel
+reply to write without the quote.
+
+## Reacting to a message
+
+Select React on a message and pick an emoji from the quick row or the
+full emoji picker. Everyone in the chat sees the reaction at once.
+Select the same reaction again to take it back.
+
+## Pinning a message
+
+Select Pin in a message's actions to pin it for everyone in the chat.
+Pinned messages show in a bar under the chat's name: select the bar to
+go to the message, and again for the next pin ("Pinned 1 of 2"). Select
+Unpin on a pinned message to take it away. A message deleted for
+everyone loses its pin. Pins work the same in the Hearth Talk app.
+
+## Getting notified of new messages
+
+With Notifications in this browser on in your
+[settings](settings.md#profile), a new message in a chat shows as a
+browser notification, also when no Hearth tab is open. Several messages
+in a row in one chat become one notification that counts them. Select
+the notification to open the chat. Nothing shows while that chat is
+open in front of you, for your own messages, for replies in threads or
+reactions, or for a muted chat.
+
+## Muting a chat
+
+Turn on Mute in a chat's Chat details. A muted
+chat shows a bell with a line through it in the list, and its unread
+count in grey. Replies in its threads bring you no notification. Calls
+in a muted chat still ring. Mute follows you: it is the same on every
+device you use, the Hearth Talk app included. Turn Mute off to undo it.
+
+## Hiding a chat
+
+A direct chat or your Note to self cannot be left, but you can take it
+out of your list:
+
+1. Open the chat's Chat details.
+2. Select Hide chat.
+
+The chat leaves your list on every device you use. Nothing is deleted,
+and the other person's list does not change. The chat comes back by
+itself with the next message written in it or a call in it. To open it
+sooner, start a New chat with the same person and the chat's Kind, or
+choose Note to self in New.
+
+## Replying in a thread
+
+To answer one message without filling the chat, select Reply in thread
+on it. The thread opens in a panel beside the chat, or as a page on a
+phone.
+
+To start a thread with a title, select Add (the plus) in the composer,
+then Create a thread.
+
+Replies in a thread do not count towards the chat's unread messages.
+Threads, at the top of the chat list, lists the threads you are in (those
+on a message you wrote, and those you replied to) with their unread
+replies. A burst of replies brings one notification, not one
+per message.
+
+## Sharing files and documents
+
+Select Add (the plus) in the composer:
+
+- Upload from device: sends a file from your device. The file is sealed
+  on your device like a message. Files up to 25 MB are sent in the chat;
+  a larger file is put in your Talk folder in Files and shared with the
+  chat.
+- Share from Files: shares one of your files with the chat's members,
+  shown as a card.
+- New document, New spreadsheet, New presentation, New text document or
+  New whiteboard: asks for a name, then makes the file in Files under
+  Talk, in a folder named after the chat, shares it with everyone in the
+  chat so they can edit it, and opens it over the chat. Closing it, or Back in a document, brings
+  you back to the chat. The file belongs to the chat's conversation: it
+  gets no chat of its own.
+- Create a thread, and Smart picker (see below).
+
+Selecting a file's card in the chat opens it over the chat the same way,
+for anyone in the chat. A whiteboard opens in the drawing editor for
+everyone who may change it; Done saves it and returns to the chat.
+
+### Using the smart picker
+
+Type / in an empty message field, or select Smart picker in the Add
+menu. The picker puts a card in your message for a GIF or sticker, a
+picture made by the Copilot (when your organisation allows it), a
+section of an office document, a file, a Talk conversation, a Notes
+page, a Deck card or a page in Spaces.
+
+A picture made by the Copilot can take a while. Select Minimise to keep
+using the chat while it is made: a small Making picture button above
+the message field shows it is still going, and becomes Picture ready
+when it is done. Select it to see the picture and send it, or make it
+again. Cancel stops it.
+
+## Recording a voice message
+
+1. Select Record voice message (the microphone) in the composer.
+2. Speak. Select Cancel recording to throw the recording away.
+3. Select Send voice message.
+
+A voice message shows its waveform. Playback speed switches between 1x,
+1.5x and 2x.
+
+## Sending a message later
+
+1. Write the message.
+2. Select Send later, next to Send.
+3. Choose Later today (at 18:00, offered until 17:00), Tomorrow (at
+   9:00), next Monday (at 9:00), or Custom time.
+
+The message is sealed on your device when you write it, and the server
+sends it at that time, even when every browser is closed. Times follow
+your time zone in Settings.
+
+To manage waiting messages, select the scheduled messages line above
+the composer, such as "1 scheduled message". There
+you can Edit, Change time, Send now or Delete each one.
+
+## Making a call
+
+Select Call for a voice call, or Video call, in the chat's header.
+
+> Note: In a Standard chat the server can read a call's key, as it can
+> read the chat's messages. For a call that the server cannot open, call
+> from an Encrypted chat.
+
+The others' Hearth rings on whatever screen they have open, with a
+browser notification when the tab is in the background and a
+notification under the bell. They select Answer or Decline.
+
+During a call you can:
+
+- Mute and Unmute, Turn camera off and Turn camera on;
+- Switch camera on a phone;
+- Share screen from a computer, and Stop sharing;
+- Raise hand and Lower hand;
+- choose the microphone, camera and speaker under Devices;
+- switch between Speaker view and Grid view (a large call's grid shows
+  a page at a time: Next page and Previous page, with whoever speaks
+  always on the first page);
+- Minimise the call, to keep it in a corner while you read other chats
+  or use other apps, and Open the call to bring it back;
+- Leave.
+
+### Sharing your screen with its sound
+
+In Chrome and Edge you can share the sound of what you show, such as a
+video playing in a tab.
+
+1. Select Share screen.
+2. In the browser's picker, choose a tab or the entire screen.
+3. Turn on the picker's audio option (Also share tab audio, or Also
+   share system audio for the entire screen).
+4. Select Share.
+
+The others hear the sound at its own level, and the shared screen shows
+a speaker mark. Stop sharing stops the sound too.
+
+> Note: Firefox and Safari share the picture only. A tab's sound can
+> always be shared; the entire screen's sound only where the browser
+> offers it, which depends on the computer's system.
+
+A call in progress shows in its chat, with who is in it and a Join
+button. Every call leaves a line in the chat: answered and for how long,
+or missed.
+
+The sound and pictures of a call are encrypted end to end. If someone is
+taken out of the chat during a call, they leave the call too, and the
+others carry on under a new key.
+
+### When the connection drops
+
+If your connection breaks during a call, the call shows Reconnecting
+within a few seconds and comes back by itself when the network does, also when you move from
+Wi-Fi to mobile data. Your microphone, camera and shared screen stay as
+they were. If it cannot come back within a minute and a half, the call
+says Connection lost.
+
+If you reload the page during a call, it joins the same call again. If
+the browser then asks, select Turn on sound to hear the others. In a
+call of two, the other person sees Waiting for you to come back for up
+to 15 seconds before their call ends.
+
+Your connection is weak shows when your network is too slow for a good
+call; a person whose connection is weak has a small signal mark on
+their picture. When there is little bandwidth, their voice is kept and
+their video may pause.
+
+If you unplug the headset you are using, the call switches to your
+device's default microphone.
+
+### Drawing on a whiteboard in a call
+
+Select Whiteboard during a call to open a board that everyone in the
+call, or in the same breakout room, draws on together. It has a pen,
+shapes, text and an eraser, and shows what the others draw as they draw
+it.
+
+- Choose Beside the videos or Full view for where the board sits.
+- Undo takes back your own strokes only.
+- Clear the whiteboard deletes everything on it. In a group's call or a
+  meeting only the host can clear it; in a call of two, either person
+  can.
+- Save to the chat keeps the board as a whiteboard file in the chat's
+  folder in Files, shared with the chat's members, and posts it in the
+  chat. Saving again saves over the same file. In a meeting's call,
+  which has no chat, Download saves the board to your device.
+- Select Hide the whiteboard to go back to the videos.
+
+In an Encrypted chat the drawing is encrypted end to end, as the call
+is.
+
+### Splitting a call into breakout rooms
+
+In a group's call or a meeting's call, the host can split the people
+into smaller rooms and bring them back later. The host is whoever
+started the call, the chat's owners, or a meeting's organiser and the
+people invited to it.
+
+1. Select Breakout rooms during the call.
+2. Type the number of Rooms.
+3. Under Assign, choose At random or By hand.
+4. Optionally type a Timer (minutes).
+5. Select Open rooms.
+
+Everyone moves to their room and sees its name, such as Room 2, with
+the time left. While the rooms are open, the host's panel lists each
+room with the people in it:
+
+- Choose another room beside a person's name to move them, also someone
+  who joined late and is still in the Main room.
+- Select Join beside a room to visit it, and Return to go back to the
+  Main room.
+- Type a Message to every room and select Send: it shows in every room.
+- Type new minutes under Timer (minutes) and select Set to change the
+  time left.
+- Select Bring everyone back to close the rooms.
+
+When the timer ends, everyone comes back to the Main room by itself.
+People other than the host stay in their own room. The Hearth Talk apps
+follow the rooms in the same way.
+
+## Joining a meeting
+
+A meeting is a call that belongs to a calendar event or a booking (see
+[Adding a Talk meeting to an event](calendar.md#adding-a-talk-meeting-to-an-event)).
+Meetings are not listed in Talk. You reach one by its link: from the
+invitation, the email, the event in Calendar or the booking's page.
+
+1. Open the meeting's link.
+2. If you are not signed in to Hearth, type Your name and select
+   Continue. The others see you under that name.
+3. Select Join with video, or Join with audio only.
+
+People signed in to Hearth join under their own name. You can join
+before the meeting starts. During the meeting you have the same controls
+as in any call, and Chat.
+
+### The lobby
+
+The organiser and the people invited to the event who have a Hearth
+account come straight in. Anyone else waits in the lobby after selecting
+Join, until someone lets them in; their page joins the call by itself
+then. Select Cancel to stop waiting.
+
+The organiser and the invited Hearth people see who is waiting, on the
+meeting's page and at the top of the call:
+
+- Admit lets one person in, Admit all lets everyone waiting in.
+- Deny turns someone away. They cannot ask again from that page.
+
+### Chat in a meeting
+
+Select Chat in the call's controls to write to everyone in the call. A
+number on Chat shows messages you have not read. Someone who joins late
+sees what was said before they came. The chat goes from one browser to
+the others through the call and is not saved: when the call ends, it is
+gone.
+
+### Organising a meeting
+
+If you organised the meeting, its page also shows:
+
+- Let people in directly: turn it on and nobody waits in the lobby;
+  those waiting come in at once.
+- Link works until, the time the link stops working. Change it and
+  select Save, or select An hour after the end to go back to the
+  default.
+- End meeting, then End for everyone, to close the meeting now.
+
+When a meeting ends, at its time or because the event was cancelled,
+the call closes and the meeting's link says "This meeting has ended".
+
+> Note: As in a Standard chat, the server can see and hear a meeting's
+> call. Its sound and pictures are encrypted on the way between each
+> browser and Hearth.
+
+## Seeing a chat's media and files
+
+Open Chat details from the chat's header. Media shows the pictures and
+videos sent in the chat as a grid (Show all media for the rest), Files
+lists the files, and Voice messages the recordings. They are opened on
+your device.
+
+## Chatting about a file
+
+Every file in Files can have its own chat. Select Chat in the file's
+menu or its details. The chat is listed in Talk under the file's name.
+
+Documents, spreadsheets and presentations that open in
+[Office](office.md) use the editor's own chat and comments instead,
+inside the document.
+
+Anyone who can read the file can join its chat.
+
+> Note: Someone who loses access to the file leaves its chat. Messages
+> written after that are sealed under a key they never get.
+
+## Asking the Copilot in a chat
+
+The Copilot stays out of chats unless someone lets it in. In a direct
+chat, either person can turn it on in Chat details > Copilot. In a
+group, the owner can. The chat's header then shows everyone that the
+Copilot is in the chat.
+
+Type `@Copilot` followed by a question, or "summarise", and the answer
+appears in the chat.
+
+In a Standard chat with the Copilot in it, a message's actions also have
+Draft reply: the Copilot writes a reply into your message field, and
+nothing is sent until you send it.
+
+> Note: In an Encrypted chat, only your device opens the recent
+> messages, up to 50, and hands them over for that one question. In a
+> Standard chat, the server reads them. Nothing is kept either way. In a
+> chat the Copilot is not in, `@Copilot` sends nothing anywhere.
+
+## Standard chats
+
+A Standard chat works like any other, with these differences:
+
+- Search chats and the search at the top of the page find its messages.
+- People who join later read the whole history at once.
+- Guests can join by its link (see Opening a conversation to others).
+- The Copilot answers from the server, so its answer appears even when
+  the person who asked has closed Talk.
+
+Messages from the Copilot and from bots show their name with a small
+icon instead of a picture.
+
+## Bots, polls and reminders
+
+Bots post into Standard chats only. Encrypted chats have no bots and no
+commands, because the server cannot read them.
+
+### Polls
+
+Type `/poll` followed by a question and its options, separated by `|`:
+
+```
+/poll Lunch on Friday? | Pizza | Sushi | Salads
+```
+
+A poll has 2 to 10 options. Select an option to vote; select another to
+move your vote, or the same one again to take it back. Each person has
+one vote.
+
+### Reminders
+
+Type `/remind`, who it is for, when, and what:
+
+```
+/remind me in 10m Call the printer company
+/remind here at 15:00 Stand-up
+/remind me tomorrow Send the report
+```
+
+- `me` reminds only you, as a notification.
+- `here` posts the reminder into the chat.
+- When can be `in` a number of minutes (`m`), hours (`h`) or days
+  (`d`), `at` a time today (or tomorrow when that time has passed), or
+  `tomorrow`, optionally followed by `at` and a time (9:00 if not given).
+
+Commands are sent to the server, not into the chat. A command that is
+not understood is shown only to you, and its text stays in the message
+field to fix. Type / in an empty message field to pick Poll or Reminder
+from the smart picker.
+
+### Webhooks
+
+A webhook lets another service, such as a build server or a monitor,
+post into a chat. In a group you own, open Chat details > Bots, give
+the webhook a name, and select Make. Copy the address: it is shown only
+this once. If you lose it, delete the webhook and make a new one.
+
+The service sends a POST request with a JSON body to the address:
+
+```
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"text": "Build 412 passed"}' \
+  https://hearth.example.com/api/v1/talk/hooks/<token>
+```
+
+`text` is required and may use the same formatting as a message. `name`
+is optional and replaces the webhook's name on that message. The
+message shows the name with a Bot mark.
+
+### Bots that answer
+
+Your administrator can set up a bot that is sent the messages of the
+chats it is in and answers in them. If the administrator allows it, a
+group's owner adds or removes such a bot in Chat details > Bots. Chat
+details > Bots lists every bot in the chat, so everyone can see who is
+sent their messages.
+
+Each message is sent to the bot's address as a POST request with this
+JSON body:
+
+```json
+{"bot": 3, "room": 42, "seq": 1187, "thread": 0,
+ "sender": {"id": 7, "name": "Ada Lovelace"},
+ "text": "deploy status?", "at": "2026-12-04T09:30:00Z"}
+```
+
+`thread` is the message's thread, or 0 when it is not in one. A `200`
+answer with a JSON body `{"text": "..."}` is posted back into the chat
+(in the same thread); any other answer posts nothing.
+
+The request carries two headers: `X-Hearth-Timestamp` (seconds since
+1970) and `X-Hearth-Signature`, which is `sha256=` followed by the
+hex HMAC-SHA256 of the timestamp, a dot and the body, keyed with the
+bot's signing secret. Check it before trusting a request, and refuse
+old timestamps. In Python:
+
+```python
+import hashlib, hmac, time
+
+def verified(secret: bytes, headers, body: bytes) -> bool:
+    ts = headers["X-Hearth-Timestamp"]
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    want = "sha256=" + hmac.new(secret, ts.encode() + b"." + body,
+                                hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, headers["X-Hearth-Signature"])
+```
+
+Use the body's raw bytes, as received, not a re-encoded copy.
+
+## Encryption and your devices
+
+Everything in this section is about Encrypted chats.
+
+There are no keys or recovery phrases to manage. When you sign in on a
+new device, your earlier messages open there too: by default Hearth
+keeps a sealed copy of your key that your sign-in unlocks.
+
+If your account has two-factor sign-in, you can turn on Require
+two-factor to open messages in Settings > Talk.
+
+Someone added to a group before they first opened Talk gets the keys
+from the next member whose device is online. Until then, their chat
+says "Waiting for a member to share the keys".
+
+> Note: The encryption has not yet been reviewed by an outside party.
+
+## Managing members and leaving a chat
+
+Open Chat details from the chat's header to see the Members, rename a
+group, change a conversation's picture or description, Add people, or
+Leave. A group's owner can remove members with Remove.

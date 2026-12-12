@@ -1,0 +1,97 @@
+-- Talk's calls (internal/talk calls.go).
+
+-- The notice a call's key travels in: its sender, kind and reference, so
+-- the server checks it is the caller's own line about a call in this room
+-- without reading it.
+-- name: TalkCallNotice :one
+SELECT sender_id, kind, ref FROM talk_messages WHERE room_id = $1 AND seq = $2;
+
+-- A call that never got anyone in (the starter's connection failed) is
+-- over after a minute, before another starts.
+-- name: TalkEndStaleCall :exec
+UPDATE talk_calls SET ended_at = now()
+WHERE room_id = $1 AND ended_at IS NULL AND people = '{}' AND started_at < now() - interval '1 minute';
+
+-- Starting: nothing when a call is already going on in the room (the
+-- partial unique index), and the caller joins that one instead.
+-- name: TalkStartCall :one
+INSERT INTO talk_calls (room_id, start_seq, key_seq, started_by, video)
+VALUES (@room_id, @start_seq, @start_seq, @started_by, @video)
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: TalkLiveCall :one
+SELECT * FROM talk_calls WHERE room_id = $1 AND ended_at IS NULL;
+
+-- name: TalkCallByID :one
+SELECT * FROM talk_calls WHERE id = $1 AND room_id = $2;
+
+-- The calls going on in the person's rooms, for the room list: one
+-- statement whatever the number of rooms (the live index per room).
+-- name: TalkLiveCallsOf :many
+SELECT c.* FROM talk_members m JOIN talk_calls c ON c.room_id = m.room_id AND c.ended_at IS NULL
+WHERE m.user_id = $1;
+
+-- The calls a page of the chat names by their start notices (the history
+-- lines).
+-- name: TalkCallsAt :many
+SELECT * FROM talk_calls WHERE room_id = @room_id AND start_seq = ANY(@seqs::bigint[]);
+
+-- A new key for the call, never an older one.
+-- name: TalkCallKey :one
+UPDATE talk_calls SET key_seq = @key_seq
+WHERE id = @id AND ended_at IS NULL AND key_seq < @key_seq
+RETURNING *;
+
+-- LiveKit says someone came in: in the call now, and among those who were.
+-- Answered once someone other than the caller is in.
+-- name: TalkCallJoined :one
+UPDATE talk_calls SET
+    people = CASE WHEN @user_id::bigint = ANY(people) THEN people ELSE array_append(people, @user_id::bigint) END,
+    joined = CASE WHEN @user_id::bigint = ANY(joined) THEN joined ELSE array_append(joined, @user_id::bigint) END,
+    answered_at = CASE WHEN answered_at IS NULL AND started_by IS DISTINCT FROM @user_id::bigint THEN now() ELSE answered_at END
+WHERE id = @id AND ended_at IS NULL
+RETURNING *;
+
+-- Someone left the call: out of it, and the call is over once nobody is
+-- left in it. hung_up: they pressed Hang up (not LiveKit noticing them
+-- gone), which in a direct chat ends the call for both, as a phone call.
+-- name: TalkCallLeft :one
+UPDATE talk_calls c SET
+    people = CASE WHEN o.over THEN '{}' ELSE o.rest END,
+    ended_at = CASE WHEN o.over THEN now() END
+FROM (
+    SELECT x.id, array_remove(x.people, @user_id::bigint) AS rest,
+        cardinality(array_remove(x.people, @user_id::bigint)) = 0 OR (@hung_up::boolean AND r.kind = 'direct') AS over
+    FROM talk_calls x JOIN talk_rooms r ON r.id = x.room_id
+    WHERE x.id = @id AND x.ended_at IS NULL
+) o
+WHERE c.id = o.id
+RETURNING c.*;
+
+-- The call is over: LiveKit closed its room, the one called in a direct
+-- chat said no, or the sweep found nobody in it.
+-- name: TalkCallEnded :one
+UPDATE talk_calls SET ended_at = now(), people = '{}'
+WHERE id = $1 AND ended_at IS NULL
+RETURNING *;
+
+-- The calls the sweep asks LiveKit about: going on for a while.
+-- name: TalkCallsToCheck :many
+SELECT * FROM talk_calls WHERE ended_at IS NULL AND started_at < now() - interval '1 minute' ORDER BY id LIMIT 500;
+
+-- Who LiveKit says is in the call, when a webhook was lost.
+-- name: TalkCallPeople :one
+UPDATE talk_calls SET people = @people::bigint[]
+WHERE id = @id AND ended_at IS NULL
+RETURNING *;
+
+-- Direct calls nobody answered within the ring's time (talk.RingTimeout):
+-- over, whatever the caller's device did. Ended here, so they ring on
+-- nowhere.
+-- name: TalkCallsUnanswered :many
+UPDATE talk_calls c SET ended_at = now(), people = '{}'
+FROM talk_rooms r
+WHERE r.id = c.room_id AND r.kind = 'direct' AND c.ended_at IS NULL AND c.answered_at IS NULL
+    AND c.started_at < now() - make_interval(secs => @ring::float8)
+RETURNING c.*;
