@@ -48,6 +48,7 @@ encryption keys) cannot be read again.
 ```sh
 cp <the repository>/deploy/compose/docker-compose.yml /srv/hearth/
 cp <the repository>/deploy/compose/.env.example /srv/hearth/.env
+cp <the repository>/deploy/compose/livekit.yaml /srv/hearth/
 ```
 
 In `.env`, set `POSTGRES_PASSWORD` (`openssl rand -hex 24`) and
@@ -56,6 +57,9 @@ replace `hearth.example.org` with your address. The file runs Hearth with
 a read-only image, no Linux capabilities, its own Postgres and Valkey,
 backups through restic, and optional outgoing mail (uncomment the
 `MAIL_SMTP_*` lines and add `secrets/smtp-password` as a volume).
+Calls (LiveKit) and phone dial-in to meetings are in the same file, off
+until named in `COMPOSE_PROFILES` in `.env` (`calls`, or
+`calls,dialin`); see [Talk and calls](docs/manual/admin/calls.md).
 
 Pin Postgres and Valkey to exact versions once chosen. A wrong setting
 stops Hearth at start with every mistake listed at once.
@@ -137,8 +141,13 @@ dump taken before. See [Upgrades and migrations](docs/manual/admin/upgrades.md).
 - [Office](docs/manual/admin/office.md): Hearth Office for Word, Excel and
   PowerPoint files (its own SELF-HOSTING.md in the hearth-office
   repository).
-- [Talk and calls](docs/manual/admin/calls.md): `TALK: "true"`, and LiveKit
-  for calls.
+- [Talk and calls](docs/manual/admin/calls.md): `TALK: "true"`, LiveKit
+  for calls (profile `calls`), and phone dial-in to meetings (profile
+  `dialin`). Dial-in numbers and the provider's addresses are set in
+  Administration > Talk > Phone dial-in. With a firewall, dial-in needs
+  SIP on 5060 UDP and TCP and the audio range UDP 51001-51200, which can
+  be limited to the provider's addresses; LiveKit's own ports are listed
+  on that page.
 - [Mailboxes and mail](docs/manual/admin/mailboxes.md): Hearth Mail or any
   IMAP and JMAP server.
 - Browser notifications: the three `PUSH_WEB_VAPID_*` settings
