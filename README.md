@@ -89,6 +89,10 @@ tests can:
 
 ## Licence
 
-MIT (LICENSE). A few parts keep their own licences, listed in NOTICE:
-`onenote` is MPL-2.0, `pdf` MIT OR Apache-2.0, and test files, fonts,
+GNU Affero General Public License, version 3 or later (LICENSE). If you
+run a changed copy as a service, the people using it are entitled to its
+source. A few parts keep their own licences, listed in NOTICE: `onenote`
+is MPL-2.0, the PDF engine MIT OR Apache-2.0, and test files, fonts,
 citation styles and models from other projects keep theirs beside them.
+Copies taken before 15 December 2026 were published under MIT and stay
+under it.

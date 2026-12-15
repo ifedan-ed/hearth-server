@@ -571,6 +571,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/files/new-account-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The folders made for every new account */
+        get: operations["admin-starter-folders"];
+        /** Set the folders made for every new account (an empty list for none) */
+        put: operations["admin-starter-folders-set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/forward-auth": {
         parameters: {
             query?: never;
@@ -14722,6 +14740,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/talk/meet/{token}/calls/{call}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the meeting's call for everyone in it (a host) */
+        post: operations["talk-meeting-call-end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/talk/meet/{token}/calls/{call}/leave": {
         parameters: {
             query?: never;
@@ -15179,6 +15214,23 @@ export interface paths {
         put?: never;
         /** Say no to a call ringing */
         post: operations["talk-call-decline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/talk/rooms/{room}/calls/{call}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the call for everyone in it (a host; either person in a direct chat) */
+        post: operations["talk-call-end"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21476,6 +21528,10 @@ export interface components {
             minBuild: components["schemas"]["MinBuilds"];
             /** @description Accounts can be created from the sign-in page (open /?signup in a browser) */
             signup: boolean;
+        };
+        NewAccountFolders: {
+            /** @description Folders made at the top of each new member's files; empty for none */
+            names: string[];
         };
         NewAppPasswordOutputBody: {
             appPassword: components["schemas"]["AppPassword"];
@@ -28618,6 +28674,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkSettings"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    "admin-starter-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAccountFolders"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    "admin-starter-folders-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAccountFolders"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAccountFolders"];
                 };
             };
             /** @description Error */
@@ -52761,6 +52879,8 @@ export interface operations {
                 trash?: boolean;
                 /** @description Words, "phrases", a DOI or a PMID */
                 q?: string;
+                /** @description Look for the words in titles, creators and years only */
+                quick?: boolean;
             };
             header?: never;
             path: {
@@ -53202,6 +53322,8 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                /** @description Look for the words in titles, creators and years only */
+                quick?: boolean;
                 limit?: number;
                 /** @description The next page: the answer's next, as it was */
                 cursor?: string;
@@ -61795,6 +61917,41 @@ export interface operations {
             };
         };
     };
+    "talk-meeting-call-end": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The guest's token, from joining */
+                "X-Talk-Guest"?: string;
+            };
+            path: {
+                token: string;
+                call: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TalkCall"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     "talk-meeting-leave": {
         parameters: {
             query?: never;
@@ -62806,6 +62963,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    "talk-call-end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                room: number;
+                call: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TalkCall"];
+                };
             };
             /** @description Error */
             default: {
